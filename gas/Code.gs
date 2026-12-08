@@ -11,7 +11,10 @@
  *
  * ตั้งค่าครั้งแรก
  *   1) ใส่ ID ไฟล์ Slides template ใน CFG.TEMPLATE_ID
- *   2) ตั้งรหัสเข้าใช้งานใน CFG.ACCESS_KEYS (แยกสาขาได้)
+ *   2) ตั้งรหัสเข้าใช้งานใน Script Properties (การตั้งค่าโปรเจกต์ › พร็อพเพอร์ตี้ของสคริปต์) แถวละ 1 รหัส
+ *        พร็อพเพอร์ตี้ = KEY_<รหัส>   ค่า = สาขาที่เข้าถึงได้ คั่นด้วยจุลภาค หรือ * = ทุกสาขา
+ *        เช่น  KEY_admin-9x7q = *     KEY_zh-4821 = ZH     KEY_sdls-3310 = SD,LS
+ *      (รหัสไม่อยู่ในโค้ด จึงไม่หลุดขึ้น GitHub)
  *   3) รัน checkTemplate() หนึ่งครั้งเพื่ออนุญาตสิทธิ์ (รวมสิทธิ์ UrlFetch สำหรับสร้าง QR)
  *   4) Deploy > Web app (Execute as: Me, Who has access: Anyone) แล้วนำ URL /exec ไปใส่ใน index.html
  */
@@ -21,12 +24,8 @@ const CFG = {
     DEFAULT: 'ใส่_ID_SLIDES_TEMPLATE',
     // ZH: '',
   },
-  // รหัสเข้าใช้งาน → สาขาที่เข้าถึงได้ ('*' = ทุกสาขา)
-  ACCESS_KEYS: {
-    'ใส่รหัสผู้ดูแลระบบ': ['*'],
-    // 'zh-1234': ['ZH'],
-    // 'apt-5678': ['APT'],
-  },
+  // รหัสเข้าใช้งานเก็บใน Script Properties: KEY_<รหัส> = ZH,APT หรือ *  (ดูคำอธิบายด้านบน)
+  KEY_PREFIX: 'KEY_',
   BRANCHES: ['ZH', 'APT', 'SD', 'LS', 'JK', 'NT', 'TG', 'DLG'],
   ROOT_FOLDER_ID: '',      // ว่าง = สร้าง "PBD Customer Card" ใน My Drive
   SHEET_ID: '',            // ว่าง = สร้างให้อัตโนมัติ
@@ -110,13 +109,25 @@ function api(req) {
 }
 
 function auth_(key) {
-  const keys = CFG.ACCESS_KEYS;
-  const real = Object.keys(keys).filter(k => !/^ใส่/.test(k));
-  if (!real.length) throw new Error('ยังไม่ได้ตั้งรหัสเข้าใช้งานใน Code.gs (CFG.ACCESS_KEYS)');
+  const props = PropertiesService.getScriptProperties().getProperties();
+  const hasAny = Object.keys(props).some(p => p.indexOf(CFG.KEY_PREFIX) === 0);
+  if (!hasAny) throw new Error('ยังไม่ได้ตั้งรหัสเข้าใช้งาน (Script Properties: KEY_<รหัส>)');
   const k = clean_(key);
-  if (!k || real.indexOf(k) < 0) throw new Error('รหัสเข้าใช้งานไม่ถูกต้อง');
-  const b = keys[k];
-  return b.indexOf('*') > -1 ? CFG.BRANCHES.slice() : b.map(x => String(x).toUpperCase());
+  const val = k ? props[CFG.KEY_PREFIX + k] : null;
+  if (val == null) throw new Error('รหัสเข้าใช้งานไม่ถูกต้อง');
+  const b = String(val).split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(String);
+  if (!b.length) throw new Error('รหัสนี้ยังไม่ได้กำหนดสาขา');
+  return b.indexOf('*') > -1 ? CFG.BRANCHES.slice() : b;
+}
+
+/** รันในเอดิเตอร์: ดูว่าตั้งรหัสไว้กี่รหัส และแต่ละรหัสเข้าสาขาไหน (ไม่แสดงตัวรหัสเต็ม) */
+function listAccessKeys() {
+  const props = PropertiesService.getScriptProperties().getProperties();
+  const rows = Object.keys(props).filter(p => p.indexOf(CFG.KEY_PREFIX) === 0).map(p => {
+    const k = p.slice(CFG.KEY_PREFIX.length);
+    return (k.length > 4 ? k.slice(0, 2) + '***' + k.slice(-2) : '***') + ' → ' + props[p];
+  });
+  Logger.log(rows.length ? rows.join('\n') : 'ยังไม่มีรหัส: เพิ่มพร็อพเพอร์ตี้ KEY_<รหัส> = สาขา');
 }
 
 function branchOf_(req, allowed) {

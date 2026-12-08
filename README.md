@@ -12,7 +12,14 @@
 
 ## ติดตั้ง
 1. สร้างโปรเจกต์ Apps Script (บัญชี pbdgroup.system) แล้ววาง `gas/Code.gs` และ `gas/Pos.gs`
-2. ใส่ `CFG.TEMPLATE_ID` และ `CFG.ACCESS_KEYS` ในเอดิเตอร์ — **ห้าม commit รหัสจริงขึ้น repo นี้**
+2. ใส่ `CFG.TEMPLATE_ID` ในเอดิเตอร์ และตั้งรหัสเข้าใช้งานใน **Script Properties** (การตั้งค่าโปรเจกต์ › พร็อพเพอร์ตี้ของสคริปต์) แถวละ 1 รหัส:
+   | พร็อพเพอร์ตี้ | ค่า |
+   |---|---|
+   | `KEY_<รหัสผู้ดูแล>` | `*` (ทุกสาขา) |
+   | `KEY_<รหัสสาขา ZH>` | `ZH` |
+   | `KEY_<รหัสแอดมิน SD+LS>` | `SD,LS` |
+
+   รัน `listAccessKeys()` เพื่อตรวจ (แสดงรหัสแบบปิดบางส่วน)
 3. รัน `setupSheet()` → `checkTemplate()` → `checkPos()` เพื่ออนุญาตสิทธิ์และตรวจระบบ
 4. Deploy เป็น Web app (Execute as: Me, Access: Anyone) แล้วนำ URL `/exec` มาใส่ `GAS_URL` ใน `index.html`
 5. เปิด GitHub Pages ของ repo นี้ (Settings → Pages → Branch `main` / root)
