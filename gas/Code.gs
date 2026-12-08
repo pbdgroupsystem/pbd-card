@@ -21,7 +21,7 @@
 
 const CFG = {
   TEMPLATE_ID: {
-    DEFAULT: 'ใส่_ID_SLIDES_TEMPLATE',
+    DEFAULT: '12dTUbEluaXC25zgDAbIB2rVdZx3G-hB4RmzWwWtbC-g',
     // ZH: '',
   },
   // รหัสเข้าใช้งานเก็บใน Script Properties: KEY_<รหัส> = ZH,APT หรือ *  (ดูคำอธิบายด้านบน)
@@ -441,9 +441,14 @@ function allElements_(els) {
 function getSheet_() {
   const props = PropertiesService.getScriptProperties();
   const id = CFG.SHEET_ID || props.getProperty('SHEET_ID');
-  let ss;
+  let ss = null;
   if (id) ss = SpreadsheetApp.openById(id);
   else {
+    // โปรเจกต์ที่ผูกกับชีต (ส่วนขยาย › Apps Script) → ใช้ชีตนั้นเลย
+    try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { ss = null; }
+    if (ss) props.setProperty('SHEET_ID', ss.getId());
+  }
+  if (!ss) {
     ss = SpreadsheetApp.create('PBD Customer Card data');
     DriveApp.getFileById(ss.getId()).moveTo(getRootFolder_());
     props.setProperty('SHEET_ID', ss.getId());
