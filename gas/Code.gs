@@ -59,7 +59,7 @@ const SHEET_HEADERS = [
   'เลขประจำตัวประชาชน', 'ชื่อ-นามสกุล ลูกค้า', 'เบอร์โทรศัพท์', 'ที่อยู่ตามบัตร', 'ที่อยู่ปัจจุบัน', 'ลักษณะบ้าน',
   'ระยะทาง', 'จุดสังเกต', 'URL Google Map', 'สินค้า', 'รุ่น', 'พ้อย', 'เลขไอดีกล้อง',
   'ราคาเงินสด', 'ราคาเช่าซื้อ', 'ดาวน์แล้ว', 'เงื่อนไขการชำระ (เดือน)', 'ชำระเดือนละ', 'ค่าธรรมเนียมเช่าซื้อ/เดือน',
-  'ลิงก์โฟลเดอร์', 'ลิงก์ PDF', 'ลิงก์ Slides', 'ผู้ส่ง', 'Bill ID', 'POS Customer ID',
+  'ลิงก์โฟลเดอร์', 'ลิงก์ PDF', 'ลิงก์ Slides', 'ผู้ส่ง', 'Bill ID', 'POS Customer ID', 'สถานะการ์ด', 'ข้อผิดพลาด',
 ];
 const SERIES_HEADERS = ['สาขา', 'พีเรียดที่', 'เลขเริ่มต้น', 'เลขล่าสุดที่ใช้', 'เลขถัดไป', 'จำนวนการ์ด', 'เริ่มเมื่อ', 'สถานะ'];
 const ACTIVE = 'ใช้งาน', CLOSED = 'ปิดแล้ว';
@@ -92,6 +92,7 @@ function api(req) {
     if (action === 'pdf') return pdfFile_(allowed, req.account);
     if (action === 'posPending') return { ok: true, rows: posPending_(allowed, req.branch) };   // Pos.gs
     if (action === 'posBill') return posBill_(allowed, req.billId);                              // Pos.gs
+    if (action === 'retry') return retryJob_(allowed, req.account);
 
     const branch = branchOf_(req, allowed);
     if (action === 'series') return { ok: true, series: publicSeries_(getActiveSeries_(branch)) };
@@ -199,12 +200,29 @@ function accountsUsed_() {
   return set;
 }
 
-/* ======================= สร้างการ์ด ======================= */
+/* ======================= สร้างการ์ด (2 ขั้น) ======================= */
+/*
+ * ขั้น 1  submit (เร็ว, อยู่ใน lock): จองเลขที่บัญชี → สร้างโฟลเดอร์ + เก็บรูป → ลงชีต Cards (สถานะ "กำลังสร้างการ์ด")
+ *         → เพิ่มงานในแท็บ Jobs → ตอบแอปทันที
+ * ขั้น 2  processJobs (เบื้องหลัง, trigger): คัดลอก template → ใส่ข้อความ/รูป → PDF → อัปเดตชีต Cards เป็น "เสร็จ"
+ */
+const JOB_HEADERS = ['เลขที่บัญชี', 'สาขา', 'สร้างเมื่อ', 'สถานะ', 'ครั้งที่ลอง', 'ข้อผิดพลาด', 'Folder ID', 'Client ID', 'เสร็จเมื่อ', 'ข้อมูล (JSON)'];
+const JOB_WAIT = 'รอสร้าง', JOB_RUN = 'กำลังสร้าง', JOB_DONE = 'เสร็จ', JOB_FAIL = 'ผิดพลาด';
+const CARD_PENDING = 'กำลังสร้างการ์ด', CARD_DONE = 'เสร็จ', CARD_FAIL = 'ผิดพลาด';
+const JOB_MAX_TRIES = 3;
 
 function createCard(req, branch) {
   const f = Object.assign({}, req.fields || {});
   const fullName = clean_(f.name);
   if (!fullName) throw new Error('กรุณากรอกชื่อ-นามสกุล ลูกค้า');
+
+  // ส่งซ้ำ (เน็ตหลุดตอนรอคำตอบ) → คืนผลเดิม ไม่จองเลขใหม่
+  const clientId = clean_(req.clientId);
+  if (clientId) {
+    const prev = findJobByClient_(clientId);
+    if (prev) return { account: prev.account, name: prev.name, folderUrl: prev.folderUrl, status: prev.status, duplicate: true,
+                       series: publicSeries_(getActiveSeries_(branch)) };
+  }
 
   // บิล POS ทำการ์ดได้ครั้งเดียว
   const billId = clean_(req.posBillId);
@@ -222,48 +240,144 @@ function createCard(req, branch) {
   f.account = acc;
   f.period = series.period;
 
-  // QR ลูกค้า: ใช้ของแอปถ้าสร้างจากเลขเดียวกัน ไม่งั้นสร้างใหม่ฝั่งเซิร์ฟเวอร์
-  const imgs = Object.assign({}, req.images || {});
-  if (!imgs.qrCustomer || clean_(req.expectedAccount).toUpperCase() !== acc) {
-    imgs.qrCustomer = qrDataUrl_(acc);
-  }
-
-  const res = buildCard_(branch, f, imgs);
-
-  // อัปเดตพีเรียดหลังสร้างสำเร็จ
-  const sh = getSeriesSheet_();
-  sh.getRange(series.row, 4, 1, 3).setValues([[acc, nextAcc_(acc), series.count + 1]]);
-
-  logRow_(branch, acc, res.custName, f, res, req.sender, billId, clean_(req.posCustomerId));
-  res.account = acc;
-  res.period = series.period;
-  res.series = publicSeries_(getActiveSeries_(branch));
-  delete res.custName;
-  return res;
-}
-
-function buildCard_(branch, f, imgs) {
-  const acc = f.account;
-  const custName = withKhun_(clean_(f.name));
+  const custName = withKhun_(fullName);
   const baseName = safeName_(acc + '_' + custName + digitsTail_(f.cameraId, 4));
-
   const branchFolder = getOrCreateFolder_(getRootFolder_(), CFG.BRANCH_FOLDER_PREFIX + branch);
-  const custFolder = findCustomerFolder_(branchFolder, acc) || branchFolder.createFolder(baseName);
-  if (custFolder.getName() !== baseName) custFolder.setName(baseName);
+  const folder = branchFolder.createFolder(baseName);
 
-  const blobs = {};
+  // เก็บรูปลงโฟลเดอร์ทันที (QR ลูกค้าใช้ของแอปเฉพาะเมื่อสร้างจากเลขเดียวกัน)
+  const imgs = req.images || {};
+  const fileIds = {};
   SLOTS.forEach(s => {
     if (!imgs[s.key]) return;
-    const b = dataUrlToBlob_(imgs[s.key], s.no + '_' + s.label + '_' + custName);
-    custFolder.createFile(b);
-    blobs[s.key] = b;
+    if (s.key === 'qrCustomer' && clean_(req.expectedAccount).toUpperCase() !== acc) return;
+    fileIds[s.key] = folder.createFile(dataUrlToBlob_(imgs[s.key], s.no + '_' + s.label + '_' + custName)).getId();
   });
 
-  const ver = nextVersion_(custFolder, baseName);
+  // อัปเดตพีเรียด
+  getSeriesSheet_().getRange(series.row, 4, 1, 3).setValues([[acc, nextAcc_(acc), series.count + 1]]);
+
+  // ลงชีต Cards (ยังไม่มีลิงก์ PDF)
+  const res = { folderUrl: folder.getUrl(), pdfUrl: '', slidesUrl: '', status: CARD_PENDING, error: '' };
+  logRow_(branch, acc, custName, f, res, req.sender, billId, clean_(req.posCustomerId));
+
+  // เพิ่มงานสร้างการ์ด
+  const job = { branch: branch, fields: f, fileIds: fileIds, baseName: baseName };
+  getJobsSheet_().appendRow([acc, branch, now_(), JOB_WAIT, 0, '', folder.getId(), clientId, '', JSON.stringify(job)]);
+  kickJobs_();
+
+  return { account: acc, period: series.period, name: baseName, folderUrl: folder.getUrl(), status: CARD_PENDING,
+           series: publicSeries_(getActiveSeries_(branch)) };
+}
+
+/* ---------- งานเบื้องหลัง ---------- */
+
+/** trigger เรียกฟังก์ชันนี้ (ห้ามเปลี่ยนชื่อ) */
+function processJobs() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('JOBS_RUNNING')) return;
+  cache.put('JOBS_RUNNING', '1', 360);
+  try {
+    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'processJobs').forEach(t => ScriptApp.deleteTrigger(t));
+  } catch (e) { /* ยังไม่ได้อนุญาตสิทธิ์ trigger */ }
+  PropertiesService.getScriptProperties().deleteProperty('KICK_AT');
+  const t0 = Date.now();
+  try {
+    let job;
+    while (Date.now() - t0 < 4.5 * 60 * 1000 && (job = nextJob_())) runJob_(job);
+  } finally {
+    cache.remove('JOBS_RUNNING');
+  }
+  if (nextJob_()) kickJobs_();
+}
+
+/** trigger สำรองทุก 10 นาที (ติดตั้งด้วย installTriggers) */
+function processJobsSafety() { processJobs(); }
+
+function kickJobs_() {
+  const p = PropertiesService.getScriptProperties();
+  const at = Number(p.getProperty('KICK_AT') || 0);
+  if (Date.now() - at < 3 * 60 * 1000) return;
+  try {
+    ScriptApp.newTrigger('processJobs').timeBased().after(5 * 1000).create();
+    p.setProperty('KICK_AT', String(Date.now()));
+  } catch (e) { /* ไม่มีสิทธิ์สร้าง trigger → trigger สำรองจะมาทำ */ }
+}
+
+function getJobsSheet_() {
+  const ss = getSheet_().getParent();
+  let sh = ss.getSheetByName('Jobs');
+  if (!sh) {
+    sh = ss.insertSheet('Jobs');
+    sh.appendRow(JOB_HEADERS);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, JOB_HEADERS.length).setFontWeight('bold').setBackground('#151515').setFontColor('#ffffff');
+  }
+  return sh;
+}
+
+function nextJob_() {
+  const v = getJobsSheet_().getDataRange().getValues();
+  for (let i = 1; i < v.length; i++) {
+    if (v[i][3] === JOB_WAIT) return { row: i + 1, account: String(v[i][0]), tries: Number(v[i][4]) || 0, folderId: v[i][6], data: v[i][9] };
+  }
+  return null;
+}
+
+function findJobByClient_(clientId) {
+  const sh = getJobsSheet_();
+  const v = sh.getDataRange().getValues();
+  for (let i = v.length - 1; i >= 1; i--) {
+    if (String(v[i][7]) === clientId) {
+      let name = '';
+      try { name = JSON.parse(v[i][9]).baseName; } catch (e) {}
+      const folderUrl = v[i][6] ? 'https://drive.google.com/drive/folders/' + v[i][6] : '';
+      return { account: String(v[i][0]), name: name, folderUrl: folderUrl, status: v[i][3] === JOB_DONE ? CARD_DONE : CARD_PENDING };
+    }
+  }
+  return null;
+}
+
+function runJob_(job) {
+  const js = getJobsSheet_();
+  js.getRange(job.row, 4).setValue(JOB_RUN);
+  SpreadsheetApp.flush();
+  let copy = null;
+  try {
+    const d = JSON.parse(job.data);
+    const out = renderCard_(d, job.folderId, c => { copy = c; });
+    js.getRange(job.row, 4, 1, 3).setValues([[JOB_DONE, job.tries + 1, '']]);
+    js.getRange(job.row, 9).setValue(now_());
+    updateCardRow_(job.account, { 'ลิงก์ PDF': out.pdfUrl, 'ลิงก์ Slides': out.slidesUrl, 'สถานะการ์ด': CARD_DONE, 'ข้อผิดพลาด': '' });
+  } catch (err) {
+    if (copy) { try { copy.setTrashed(true); } catch (e) {} }   // Slides ที่ทำไม่เสร็จ → ถังขยะ
+    const tries = job.tries + 1, msg = String(err && err.message || err);
+    const fail = tries >= JOB_MAX_TRIES;
+    js.getRange(job.row, 4, 1, 3).setValues([[fail ? JOB_FAIL : JOB_WAIT, tries, msg]]);
+    updateCardRow_(job.account, { 'สถานะการ์ด': fail ? CARD_FAIL : CARD_PENDING, 'ข้อผิดพลาด': msg });
+  }
+  SpreadsheetApp.flush();
+}
+
+function renderCard_(d, folderId, onCopy) {
+  const f = d.fields, branch = d.branch, acc = f.account;
+  const custName = withKhun_(clean_(f.name));
+  const folder = DriveApp.getFolderById(folderId);
+
+  const blobs = {};
+  Object.keys(d.fileIds || {}).forEach(k => { blobs[k] = DriveApp.getFileById(d.fileIds[k]).getBlob(); });
+  if (!blobs.qrCustomer) {
+    const q = qrDataUrl_(acc);
+    if (q) { const b = dataUrlToBlob_(q, '6_QRCustomer_' + custName); folder.createFile(b); blobs.qrCustomer = b; }
+  }
+
+  const baseName = d.baseName;
+  const ver = nextVersion_(folder, baseName);
   const cardName = ver > 1 ? baseName + ' (แก้ไข' + ver + ')' : baseName;
   const tplId = CFG.TEMPLATE_ID[branch] || CFG.TEMPLATE_ID.DEFAULT;
   if (!tplId || /ใส่_ID/.test(tplId)) throw new Error('ยังไม่ได้ตั้งค่า TEMPLATE_ID ใน Code.gs');
-  const copy = DriveApp.getFileById(tplId).makeCopy(cardName, custFolder);
+  const copy = DriveApp.getFileById(tplId).makeCopy(cardName, folder);
+  onCopy(copy);
   const pres = SlidesApp.openById(copy.getId());
 
   const address = f.sameAddress ? clean_(f.address) : (clean_(f.currentAddress) || clean_(f.address));
@@ -291,8 +405,37 @@ function buildCard_(branch, f, imgs) {
   });
   pres.saveAndClose();
 
-  const pdf = custFolder.createFile(copy.getAs(MimeType.PDF).setName(cardName + '.pdf'));
-  return { folderUrl: custFolder.getUrl(), pdfUrl: pdf.getUrl(), slidesUrl: copy.getUrl(), name: cardName, custName: custName };
+  const pdf = folder.createFile(copy.getAs(MimeType.PDF).setName(cardName + '.pdf'));
+  return { pdfUrl: pdf.getUrl(), slidesUrl: copy.getUrl(), name: cardName };
+}
+
+/** อัปเดตแถวล่าสุดของเลขที่บัญชีในชีต Cards ตามชื่อหัวคอลัมน์ */
+function updateCardRow_(acc, values) {
+  const sh = getSheet_();
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  const accs = sh.getRange(1, 3, sh.getLastRow(), 1).getDisplayValues();
+  for (let i = accs.length - 1; i >= 1; i--) {
+    if (String(accs[i][0]).toUpperCase() === acc) {
+      Object.keys(values).forEach(k => { const c = h.indexOf(k); if (c > -1) sh.getRange(i + 1, c + 1).setValue(values[k]); });
+      return;
+    }
+  }
+}
+
+/** แอดมินกด "ลองใหม่" สำหรับการ์ดที่สร้างไม่สำเร็จ */
+function retryJob_(allowed, account) {
+  const r = findCard_(allowed, account);
+  const sh = getJobsSheet_();
+  const v = sh.getDataRange().getValues();
+  for (let i = v.length - 1; i >= 1; i--) {
+    if (String(v[i][0]).toUpperCase() === r.account) {
+      sh.getRange(i + 1, 4, 1, 3).setValues([[JOB_WAIT, 0, '']]);
+      updateCardRow_(r.account, { 'สถานะการ์ด': CARD_PENDING, 'ข้อผิดพลาด': '' });
+      kickJobs_();
+      return { ok: true };
+    }
+  }
+  throw new Error('ไม่พบงานสร้างการ์ดของเลขที่บัญชี ' + r.account);
 }
 
 function qrDataUrl_(text) {
@@ -314,7 +457,7 @@ function readCards_() {
     t: ix('ประทับเวลา'), b: ix('สาขา'), acc: ix('เลขที่บัญชี'), per: ix('พีเรียดที่'), zone: ix('โซน'),
     sale: ix('ชื่อเซลล์'), name: ix('ชื่อ-นามสกุล ลูกค้า'), phone: ix('เบอร์โทรศัพท์'),
     prod: ix('สินค้า'), model: ix('รุ่น'), cam: ix('เลขไอดีกล้อง'), hp: ix('ราคาเช่าซื้อ'),
-    folder: ix('ลิงก์โฟลเดอร์'), pdf: ix('ลิงก์ PDF'), bill: ix('Bill ID'),
+    folder: ix('ลิงก์โฟลเดอร์'), pdf: ix('ลิงก์ PDF'), bill: ix('Bill ID'), st: ix('สถานะการ์ด'), err: ix('ข้อผิดพลาด'),
   };
   const latest = {};
   for (let i = 1; i < v.length; i++) {
@@ -324,7 +467,9 @@ function readCards_() {
     latest[acc] = {
       time: r[I.t], branch: r[I.b], account: acc, period: r[I.per], zone: r[I.zone], sale: r[I.sale],
       name: r[I.name], phone: r[I.phone], product: r[I.prod], model: r[I.model], cameraId: r[I.cam],
-      hpPrice: r[I.hp], folderUrl: r[I.folder], pdfUrl: r[I.pdf], billId: I.bill > -1 ? r[I.bill] : '', versions: (latest[acc] ? latest[acc].versions : 0) + 1,
+      hpPrice: r[I.hp], folderUrl: r[I.folder], pdfUrl: r[I.pdf], billId: I.bill > -1 ? r[I.bill] : '',
+      status: (I.st > -1 && r[I.st]) || (r[I.pdf] ? CARD_DONE : CARD_PENDING), error: I.err > -1 ? r[I.err] : '',
+      versions: (latest[acc] ? latest[acc].versions : 0) + 1,
     };
   }
   return Object.keys(latest).map(k => latest[k]);
@@ -366,6 +511,7 @@ function zipFolder_(allowed, account) {
 
 function pdfFile_(allowed, account) {
   const r = findCard_(allowed, account);
+  if (!r.pdfUrl) throw new Error(r.status === CARD_FAIL ? 'การ์ดนี้สร้างไม่สำเร็จ กด "ลองใหม่" ในหน้ารายการ' : 'การ์ดยังสร้างไม่เสร็จ กรุณารอสักครู่');
   const file = DriveApp.getFileById(idFromUrl_(r.pdfUrl));
   return { ok: true, name: file.getName(), mime: 'application/pdf', b64: Utilities.base64Encode(file.getBlob().getBytes()) };
 }
@@ -379,9 +525,18 @@ function createCardFromPos(posRecord) {
 
 /* ======================= Tools ======================= */
 
+/** รันครั้งเดียว: ติดตั้ง trigger สำรอง (ทุก 10 นาที) ให้สร้างการ์ดที่ค้างอยู่ และอนุญาตสิทธิ์สร้าง trigger */
+function installTriggers() {
+  const has = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'processJobsSafety');
+  if (!has) ScriptApp.newTrigger('processJobsSafety').timeBased().everyMinutes(10).create();
+  Logger.log('trigger สำรอง: ' + (has ? 'มีอยู่แล้ว' : 'ติดตั้งแล้ว'));
+}
+
 /** รันครั้งแรก: สร้างโฟลเดอร์ "PBD Customer Card" และชีต "PBD Customer Card data" (ไม่ต้องมี template) */
 function setupSheet() {
   getSeriesSheet_();
+  getJobsSheet_();
+  installTriggers();
   Logger.log('ชีตข้อมูล: ' + getSheet_().getParent().getUrl());
   Logger.log('โฟลเดอร์หลัก: ' + getRootFolder_().getUrl());
 }
@@ -475,6 +630,7 @@ function logRow_(branch, acc, custName, f, res, sender, billId, posCustomerId) {
     clean_(f.distance), clean_(f.landmark), clean_(f.mapUrl), clean_(f.product), clean_(f.model), clean_(f.point),
     "'" + clean_(f.cameraId), num_(f.cashPrice), num_(f.hpPrice), num_(f.down), clean_(f.term), num_(f.monthly), num_(f.fee),
     res.folderUrl, res.pdfUrl, res.slidesUrl, clean_(sender), clean_(billId), clean_(posCustomerId),
+    res.status || CARD_DONE, res.error || '',
   ]);
 }
 function dataUrlToBlob_(dataUrl, name) {

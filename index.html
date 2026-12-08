@@ -119,6 +119,13 @@
   @keyframes s{to{transform:rotate(360deg)}}
   .err{color:var(--red);font-size:13px;min-height:18px;margin-top:6px}
   #qrTmp{position:absolute;left:-9999px}
+  #toasts{position:fixed;right:16px;bottom:16px;z-index:30;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 32px))}
+  .toast{background:#151515;color:#fff;border-left:4px solid #888;border-radius:10px;padding:10px 14px;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer;animation:tin .2s ease-out}
+  .toast.ok{border-left-color:#2fb36b}.toast.err{border-left-color:var(--red)}
+  .toast .hint{color:#bdbdbd}
+  @keyframes tin{from{transform:translateY(10px);opacity:0}}
+  .st{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;white-space:nowrap}
+  .st.wait{background:#fff4d6;color:#8a6100}.st.done{background:#e3f6ea;color:#16794a}.st.fail{background:#ffe3e4;color:var(--red2)}
   .badge{display:none;background:var(--red);color:#fff;border-radius:999px;font-size:11px;padding:1px 7px;margin-left:4px;vertical-align:1px}
   .posBanner{display:none;background:#fff;border:2px solid var(--red);border-radius:12px;padding:12px 16px;margin-bottom:14px;gap:12px;align-items:center;flex-wrap:wrap}
   .posBanner.on{display:flex}
@@ -274,8 +281,8 @@
     <div class="stat"><div class="k">วันนี้</div><div class="v" id="stToday">0</div></div>
   </div>
   <div class="tbl"><table>
-    <thead><tr><th>วันที่บันทึก</th><th>เลขที่บัญชี</th><th>พีเรียด</th><th>ชื่อลูกค้า</th><th>เบอร์โทร</th><th>สินค้า / รุ่น</th><th>ไอดีกล้อง</th><th>เซลล์</th><th>ดาวน์โหลด</th></tr></thead>
-    <tbody id="tb"><tr><td colspan="9" class="empty">กำลังโหลด...</td></tr></tbody>
+    <thead><tr><th>วันที่บันทึก</th><th>สถานะ</th><th>เลขที่บัญชี</th><th>พีเรียด</th><th>ชื่อลูกค้า</th><th>เบอร์โทร</th><th>สินค้า / รุ่น</th><th>ไอดีกล้อง</th><th>เซลล์</th><th>ดาวน์โหลด</th></tr></thead>
+    <tbody id="tb"><tr><td colspan="10" class="empty">กำลังโหลด...</td></tr></tbody>
   </table></div>
 </div>
 </main>
@@ -551,7 +558,7 @@ function resetForm(keepStaff){
 }
 $('#clearBtn').onclick = () => { if (confirm('ล้างข้อมูลและรูปทั้งหมด?')) resetForm(false); };
 
-/* ================= บันทึก ================= */
+/* ================= บันทึก (ส่งในเบื้องหลัง) ================= */
 form.addEventListener('submit', async e => {
   e.preventDefault();
   const fields = getFields();
@@ -560,33 +567,24 @@ form.addEventListener('submit', async e => {
   const missing = ['idcard','order','custProduct','house'].filter(k => !images[k]).map(k => SLOTS.find(s => s.key === k).label);
   if (missing.length && !confirm('ยังไม่ได้แนบ:\n' + missing.join('\n') + '\n\nบันทึกต่อหรือไม่?')) return;
 
-  const imgs = Object.assign({}, images);
-  const payload = {action:'submit', key:KEY, branch:branch(), fields, images:imgs, expectedAccount:fields.account, queuedAt:new Date().toISOString()};
+  const payload = {action:'submit', key:KEY, branch:branch(), fields, images:Object.assign({}, images),
+    expectedAccount:fields.account, clientId:newId(), queuedAt:new Date().toISOString(), qstatus:'pending'};
   if (POSLINK){ payload.posBillId = POSLINK.bill.billId; payload.posCustomerId = POSLINK.bill.customerId; }
-  if (!navigator.onLine){ delete payload.expectedAccount; delete imgs.qrCustomer; await queueAndReset(payload); return; }
+  try { await qAdd(payload); }
+  catch(err){ return alert('บันทึกในเครื่องไม่สำเร็จ: ' + err.message + '\nข้อมูลยังอยู่ในฟอร์ม'); }
 
-  showBox(`<div class="spin"></div><h3>กำลังสร้างการ์ด...</h3><p>ใช้เวลาประมาณ 20–40 วินาที กรุณาอย่าปิดหน้านี้</p>`, true);
-  try {
-    const r = await api(payload);
-    if (!r.ok) throw new Error(r.error || 'ไม่ทราบสาเหตุ');
-    LS.set('pbdCardSeries_' + branch(), r.series); SERIES = r.series;
-    resetForm(true);
-    showBox(`<div style="font-size:40px">✅</div><h3>บันทึกสำเร็จ</h3>
-      <div class="bigacc">${esc(r.account)}</div><p>${esc(r.name)}</p>
-      <div class="btns"><button class="btn2" onclick="dl('pdf','${esc(r.account)}',this)">ดาวน์โหลด PDF</button>
-      <button class="btn2" onclick="dl('zip','${esc(r.account)}',this)">ดาวน์โหลดโฟลเดอร์</button></div>
-      <a class="lnk" href="${r.folderUrl}" target="_blank" rel="noopener">เปิดใน Google Drive</a>
-      <div class="btns"><button class="btn" onclick="hideBox()">ทำการ์ดถัดไป</button></div>`);
-    listCache = null;
-    if (payload.posBillId && posCache){ posCache.rows = posCache.rows.filter(x => x.billId !== payload.posBillId); renderPos(); }
-  } catch(err){
-    if (isNetErr(err)){ delete payload.expectedAccount; delete imgs.qrCustomer; await queueAndReset(payload); return; }
-    showBox(`<div style="font-size:40px">⚠️</div><h3>บันทึกไม่สำเร็จ</h3><p>${esc(err.message)}</p>
-      <div class="btns"><button class="btn" onclick="hideBox()">ปิด</button></div>`);
-  }
+  // เลขที่บัญชีถัดไป (คาดการณ์) สำหรับการ์ดใบต่อไป — เลขจริงได้จากเซิร์ฟเวอร์
+  if (SERIES){ SERIES = Object.assign({}, SERIES, {next: nextAcc(SERIES.next), count: SERIES.count + 1}); }
+  if (payload.posBillId && posCache){ posCache.rows = posCache.rows.filter(x => x.billId !== payload.posBillId); renderPos(); }
+  resetForm(true);
+  await refreshQ();
+  toast(`📥 บันทึก <b>${esc(fields.name)}</b> แล้ว — กำลังส่งในเบื้องหลัง ทำการ์ดถัดไปได้เลย`);
+  window.scrollTo({top:0, behavior:'smooth'});
+  flushQ();
 });
+function newId(){ try { return crypto.randomUUID(); } catch(e){ return Date.now().toString(36) + Math.random().toString(36).slice(2); } }
 
-/* ================= คิวส่งภายหลัง ================= */
+/* ================= คิวส่ง (IndexedDB) ================= */
 function qDb(){
   return new Promise((res, rej) => {
     const r = indexedDB.open('pbdCardQueue', 1);
@@ -605,47 +603,91 @@ async function qTx(mode, fn){
 const qAdd = p => qTx('readwrite', st => st.add(p));
 const qAll = () => qTx('readonly', st => st.getAll());
 const qDel = id => qTx('readwrite', st => st.delete(id));
+const qPut = p => qTx('readwrite', st => st.put(p));
 
-async function queueAndReset(payload){
-  try {
-    await qAdd(payload); resetForm(true); await refreshQ();
-    showBox(`<div style="font-size:40px">📥</div><h3>บันทึกไว้ในเครื่องแล้ว</h3>
-      <p>ไม่มีสัญญาณ ระบบจะส่งข้อมูลของ <b>${esc(payload.fields.name)}</b> และจองเลขที่บัญชีให้อัตโนมัติเมื่อกลับมาออนไลน์<br>อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์จนกว่าจะส่งเสร็จ</p>
-      <div class="btns"><button class="btn" onclick="hideBox()">ตกลง</button></div>`);
-  } catch(e){
-    showBox(`<div style="font-size:40px">⚠️</div><h3>บันทึกในเครื่องไม่สำเร็จ</h3><p>${esc(e.message)}<br>ข้อมูลยังอยู่ในฟอร์ม ลองใหม่เมื่อมีสัญญาณ</p>
-      <div class="btns"><button class="btn" onclick="hideBox()">ปิด</button></div>`);
-  }
-}
+let sendingName = '';
 async function refreshQ(){
-  let n = 0; try { n = (await qAll()).length; } catch(e){}
-  const p = $('#qPill'); p.textContent = `รอส่ง ${n} รายการ`; p.style.display = n ? 'inline-block' : 'none';
+  let items = []; try { items = await qAll(); } catch(e){}
+  const err = items.filter(i => i.qstatus === 'error').length, wait = items.length - err;
+  const p = $('#qPill');
+  p.textContent = err ? `ส่งไม่สำเร็จ ${err}${wait ? ' · รอส่ง ' + wait : ''}` : (flushing ? `กำลังส่ง ${wait}…` : `รอส่ง ${wait} รายการ`);
+  p.classList.toggle('off', !!err);
+  p.style.display = items.length ? 'inline-block' : 'none';
+  return items;
 }
 let flushing = false;
-async function flushQ(manualTap){
+async function flushQ(){
   if (flushing || !navigator.onLine || !KEY) return;
   flushing = true;
-  const done = [], failed = [];
+  let sent = 0;
   try {
-    for (const it of await qAll()){
+    while (true){
+      const it = (await qAll()).find(i => i.qstatus !== 'error');
+      if (!it) break;
+      sendingName = it.fields.name; await refreshQ();
       try {
         const r = await api(Object.assign({}, it, {key: it.key || KEY}));
-        if (r && r.ok){ await qDel(it.id); done.push(`${r.account} — ${it.fields.name}`); }
-        else failed.push(`${it.fields.name}: ${r && r.error || 'ไม่ทราบสาเหตุ'}`);
-      } catch(err){ if (isNetErr(err)) break; failed.push(`${it.fields.name}: ${err.message}`); }
-      await refreshQ();
+        if (r && r.ok){
+          await qDel(it.id); sent++;
+          if (r.series && it.branch === branch()){
+            LS.set('pbdCardSeries_' + it.branch, r.series);
+            const pending = (await qAll()).filter(i => i.qstatus !== 'error' && i.branch === branch()).length;
+            let s = Object.assign({}, r.series); for (let i = 0; i < pending; i++){ s.next = nextAcc(s.next); s.count++; }
+            SERIES = s; if (!form.name.value.trim()) renderSeries(s); else { $('#sNext').textContent = s.next; $('#sCount').textContent = s.count + ' ใบ'; }
+          }
+          toast(`✅ <b>${esc(r.account)}</b> — ${esc(it.fields.name)}<br><span class="hint">บันทึกแล้ว กำลังสร้าง PDF ในเบื้องหลัง (ดูได้ที่ "การ์ดที่ทำแล้ว")</span>`, 'ok');
+        } else {
+          it.qstatus = 'error'; it.qerror = (r && r.error) || 'ไม่ทราบสาเหตุ'; await qPut(it);
+          toast(`⚠️ ส่ง <b>${esc(it.fields.name)}</b> ไม่สำเร็จ: ${esc(it.qerror)}<br><span class="hint">แตะป้าย "ส่งไม่สำเร็จ" ด้านบนเพื่อแก้ไข</span>`, 'err', 12000);
+          if (/รหัส/.test(it.qerror)){ showLogin(it.qerror); break; }
+        }
+      } catch(err){
+        if (isNetErr(err)) break;                      // ไม่มีสัญญาณ → ค้างไว้ ส่งใหม่เมื่อออนไลน์
+        it.qstatus = 'error'; it.qerror = err.message; await qPut(it);
+      }
     }
-  } finally { flushing = false; await refreshQ(); }
-  if (done.length){ listCache = null; loadSeries(); }
-  if (done.length || failed.length || manualTap){
-    let h = '';
-    if (done.length) h += `<div style="font-size:40px">✅</div><h3>ส่งข้อมูลที่ค้างไว้แล้ว ${done.length} รายการ</h3><p>${done.map(esc).join('<br>')}</p>`;
-    if (failed.length) h += `<h3>ยังส่งไม่ได้</h3><p style="text-align:left">${failed.map(esc).join('<br>')}</p>`;
-    if (!h) h = '<h3>ไม่มีรายการที่ส่งได้ตอนนี้</h3>';
-    showBox(h + `<div class="btns"><button class="btn" onclick="hideBox()">ตกลง</button></div>`);
-  }
+  } finally { flushing = false; sendingName = ''; await refreshQ(); }
+  if (sent){ listCache = null; if (curView === 'list') loadList(); }
 }
-$('#qPill').onclick = () => flushQ(true);
+
+/* แผงรายการรอส่ง / ส่งไม่สำเร็จ */
+$('#qPill').onclick = async () => {
+  const items = await refreshQ();
+  if (!items.length) return;
+  showBox(`<h3>รายการที่ยังไม่ถึงเซิร์ฟเวอร์</h3>
+    <div class="lf" style="max-height:50vh;overflow:auto">${items.map(i => `
+      <div style="border-bottom:1px solid #eee;padding:8px 0">
+        <b>${esc(i.fields.name)}</b> <span class="hint">${esc(i.branch)} · ${esc(fmtTime(String(i.queuedAt).replace('T',' ').slice(0,16)))}</span>
+        <div class="hint" style="color:${i.qstatus === 'error' ? 'var(--red)' : 'inherit'}">${i.qstatus === 'error' ? 'ส่งไม่สำเร็จ: ' + esc(i.qerror) : (flushing && sendingName === i.fields.name ? 'กำลังส่ง…' : 'รอส่ง')}</div>
+        ${i.qstatus === 'error' ? `<div class="btns" style="justify-content:flex-start"><button class="btn2 sm" onclick="qRetry(${i.id})">ลองส่งใหม่</button><button class="btn2 sm" onclick="qEdit(${i.id})">นำกลับมาแก้ในฟอร์ม</button></div>` : ''}
+      </div>`).join('')}</div>
+    <div class="btns"><button class="btn" onclick="hideBox()">ปิด</button></div>`);
+};
+async function qRetry(id){
+  const it = (await qAll()).find(i => i.id === id); if (!it) return;
+  it.qstatus = 'pending'; delete it.qerror; await qPut(it); hideBox(); await refreshQ(); flushQ();
+}
+async function qEdit(id){
+  const it = (await qAll()).find(i => i.id === id); if (!it) return;
+  if ((form.name.value.trim()) && !confirm('ฟอร์มมีข้อมูลอยู่ จะแทนที่ด้วยรายการนี้หรือไม่?')) return;
+  resetForm(true);
+  Object.keys(it.fields).forEach(k => { const el = form.elements[k]; if (!el || NO_DRAFT.includes(k)) return; if (el.type === 'checkbox') el.checked = !!it.fields[k]; else el.value = it.fields[k]; });
+  Object.keys(it.images || {}).forEach(k => { if (k !== 'qrCustomer') setImg(k, it.images[k], k !== 'qrMap'); });
+  syncSame(); renderSeries(SERIES); saveDraft();
+  await qDel(id); hideBox(); await refreshQ();
+  document.querySelector('.tab[data-v="form"]').click();
+  toast('นำรายการกลับมาในฟอร์มแล้ว แก้ไขแล้วกดบันทึกอีกครั้ง');
+}
+window.addEventListener('beforeunload', e => { if (flushing){ e.preventDefault(); e.returnValue = ''; } });
+
+/* toast */
+function toast(html, kind, ms){
+  let box = $('#toasts');
+  if (!box){ box = document.createElement('div'); box.id = 'toasts'; document.body.appendChild(box); }
+  const t = document.createElement('div'); t.className = 'toast ' + (kind || ''); t.innerHTML = html;
+  t.onclick = () => t.remove();
+  box.appendChild(t); setTimeout(() => t.remove(), ms || 6000);
+}
 
 /* ================= การ์ดที่ทำแล้ว ================= */
 let listCache = null, curView = 'form';
@@ -660,8 +702,8 @@ $('#reloadBtn').onclick = () => loadList();
 ['input','change'].forEach(ev => { $('#q').addEventListener(ev, debounce(renderList, 200)); });
 $('#fPeriod').onchange = renderList; $('#fSale').onchange = renderList;
 
-async function loadList(){
-  $('#tb').innerHTML = '<tr><td colspan="9" class="empty">กำลังโหลด...</td></tr>';
+async function loadList(silent){
+  if (!silent) $('#tb').innerHTML = '<tr><td colspan="10" class="empty">กำลังโหลด...</td></tr>';
   try {
     const r = await api({action:'list', branch:branch()});
     if (!r.ok) throw new Error(r.error);
@@ -674,7 +716,7 @@ async function loadList(){
     renderList();
   } catch(e){
     if (/รหัส/.test(e.message)) return showLogin(e.message);
-    $('#tb').innerHTML = `<tr><td colspan="9" class="empty">โหลดไม่ได้: ${esc(isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)}</td></tr>`;
+    $('#tb').innerHTML = `<tr><td colspan="10" class="empty">โหลดไม่ได้: ${esc(isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)}</td></tr>`;
   }
 }
 function renderList(){
@@ -688,12 +730,28 @@ function renderList(){
   $('#stToday').textContent = all.filter(r => String(r.time).startsWith(today)).length;
   $('#tb').innerHTML = rows.length ? rows.map(r => `<tr>
       <td>${esc(fmtTime(r.time))}</td>
+      <td>${stBadge(r)}</td>
       <td class="acc">${esc(r.account)}${r.versions > 1 ? `<span class="tag">แก้ไข ${r.versions - 1}</span>` : ''}${r.billId ? `<span class="tag" title="บิล POS ${esc(r.billId)}">POS</span>` : ''}</td>
       <td>${esc(r.period)}</td><td>${esc(r.name)}</td><td>${esc(r.phone)}</td>
       <td>${esc(r.product)}${r.model ? ' / ' + esc(r.model) : ''}</td><td>${esc(r.cameraId)}</td><td>${esc(r.sale)}</td>
-      <td class="act"><button class="btn2 sm" onclick="dl('pdf','${esc(r.account)}',this)">PDF</button><button class="btn sm" onclick="dl('zip','${esc(r.account)}',this)">โฟลเดอร์ .zip</button><a href="${esc(r.folderUrl)}" target="_blank" rel="noopener" class="hint">Drive</a></td>
-    </tr>`).join('') : '<tr><td colspan="9" class="empty">ไม่พบการ์ดตามเงื่อนไข</td></tr>';
+      <td class="act">${r.status === 'ผิดพลาด' ? `<button class="btn sm" onclick="retryCard('${esc(r.account)}',this)">ลองใหม่</button>` : `<button class="btn2 sm" ${r.pdfUrl ? '' : 'disabled title="กำลังสร้าง PDF"'} onclick="dl('pdf','${esc(r.account)}',this)">PDF</button>`}<button class="btn sm" onclick="dl('zip','${esc(r.account)}',this)">โฟลเดอร์ .zip</button><a href="${esc(r.folderUrl)}" target="_blank" rel="noopener" class="hint">Drive</a></td>
+    </tr>`).join('') : '<tr><td colspan="10" class="empty">ไม่พบการ์ดตามเงื่อนไข</td></tr>';
 }
+function stBadge(r){
+  if (r.status === 'ผิดพลาด') return `<span class="st fail" title="${esc(r.error)}">สร้างไม่สำเร็จ</span>`;
+  if (!r.pdfUrl) return '<span class="st wait">กำลังสร้าง…</span>';
+  return '<span class="st done">เสร็จ</span>';
+}
+async function retryCard(account, btn){
+  btn.disabled = true; btn.textContent = 'กำลังสั่ง...';
+  try { const r = await api({action:'retry', account}); if (!r.ok) throw new Error(r.error); toast('สั่งสร้างการ์ด ' + esc(account) + ' ใหม่แล้ว'); loadList(); }
+  catch(e){ alert('สั่งใหม่ไม่สำเร็จ: ' + e.message); btn.disabled = false; btn.textContent = 'ลองใหม่'; }
+}
+// หน้ารายการ: มีการ์ดที่กำลังสร้าง → รีเฟรชเองทุก 20 วินาที
+setInterval(() => {
+  if (curView === 'list' && listCache && navigator.onLine && document.visibilityState === 'visible' &&
+      listCache.rows.some(r => !r.pdfUrl && r.status !== 'ผิดพลาด')) loadList(true);
+}, 20000);
 function fmtTime(t){
   const m = String(t).match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
   return m ? `${m[3]}/${m[2]}/${Number(m[1]) + 543} ${m[4]}` : t;
