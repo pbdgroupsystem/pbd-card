@@ -1,0 +1,482 @@
+/**
+ * PBD Customer Card — Code.gs (Google Apps Script)  v2
+ * ---------------------------------------------------------------
+ * แอป (index.html / PWA) เรียกทุกอย่างผ่าน api() ด้วย {action, key, ...}
+ *   whoami      ตรวจรหัสเข้าใช้งาน → สาขาที่เข้าถึงได้
+ *   series      ดูพีเรียดปัจจุบันและเลขที่บัญชีถัดไปของสาขา
+ *   startPeriod เริ่มพีเรียดใหม่ (แอดมินใส่เลขที่บัญชีเริ่มต้นเอง)
+ *   submit      บันทึกการ์ด: ระบบจองเลขที่บัญชีถัดไปให้อัตโนมัติ → สร้างโฟลเดอร์/รูป/Slides/PDF → ลงชีต
+ *   list        รายการการ์ดที่ทำแล้ว
+ *   zip / pdf   ดาวน์โหลดโฟลเดอร์ลูกค้า (.zip) หรือไฟล์ PDF
+ *
+ * ตั้งค่าครั้งแรก
+ *   1) ใส่ ID ไฟล์ Slides template ใน CFG.TEMPLATE_ID
+ *   2) ตั้งรหัสเข้าใช้งานใน CFG.ACCESS_KEYS (แยกสาขาได้)
+ *   3) รัน checkTemplate() หนึ่งครั้งเพื่ออนุญาตสิทธิ์ (รวมสิทธิ์ UrlFetch สำหรับสร้าง QR)
+ *   4) Deploy > Web app (Execute as: Me, Who has access: Anyone) แล้วนำ URL /exec ไปใส่ใน index.html
+ */
+
+const CFG = {
+  TEMPLATE_ID: {
+    DEFAULT: 'ใส่_ID_SLIDES_TEMPLATE',
+    // ZH: '',
+  },
+  // รหัสเข้าใช้งาน → สาขาที่เข้าถึงได้ ('*' = ทุกสาขา)
+  ACCESS_KEYS: {
+    'ใส่รหัสผู้ดูแลระบบ': ['*'],
+    // 'zh-1234': ['ZH'],
+    // 'apt-5678': ['APT'],
+  },
+  BRANCHES: ['ZH', 'APT', 'SD', 'LS', 'JK', 'NT', 'TG', 'DLG'],
+  ROOT_FOLDER_ID: '',      // ว่าง = สร้าง "PBD Customer Card" ใน My Drive
+  SHEET_ID: '',            // ว่าง = สร้างให้อัตโนมัติ
+  BRANCH_FOLDER_PREFIX: 'ข้อมูลการ์ด',
+  TZ: 'Asia/Bangkok',
+  MAX_ZIP_MB: 40,
+};
+
+const SLOTS = [
+  { key: 'idcard',      no: 1, label: 'หลักฐาน',         crop: false },
+  { key: 'order',       no: 2, label: 'ใบสั่งซื้อ',       crop: false },
+  { key: 'custProduct', no: 3, label: 'ลูกค้าคู่สินค้า',  crop: true  },
+  { key: 'house',       no: 4, label: 'บ้านลูกค้า',      crop: true  },
+  { key: 'map',         no: 5, label: 'แผนที่',          crop: false },
+  { key: 'qrCustomer',  no: 6, label: 'QRCustomer',     crop: false },
+  { key: 'qrMap',       no: 7, label: 'QRMap',          crop: false },
+];
+
+function slotForPlaceholder_(t) {
+  if (t.indexOf('map') > -1) return 'qrMap';
+  if (t.indexOf('qr') > -1) return 'qrCustomer';
+  if (t.indexOf('ลูกค้าคู่') > -1 || t.indexOf('คู่กับสินค้า') > -1) return 'custProduct';
+  if (t.indexOf('บ้าน') > -1) return 'house';
+  if (t.indexOf('ใบสั่งซื้อ') > -1 || t.indexOf('ออเดอร์') > -1) return 'order';
+  if (t.indexOf('หลักฐาน') > -1 || t.indexOf('บัตร') > -1) return 'idcard';
+  return null;
+}
+
+const SHEET_HEADERS = [
+  'ประทับเวลา', 'สาขา', 'เลขที่บัญชี', 'พีเรียดที่', 'โซน', 'ชื่อเซลล์', 'ชื่อซุปเปอร์ไวเซอร์', 'ชื่อผู้จัดการ',
+  'เลขประจำตัวประชาชน', 'ชื่อ-นามสกุล ลูกค้า', 'เบอร์โทรศัพท์', 'ที่อยู่ตามบัตร', 'ที่อยู่ปัจจุบัน', 'ลักษณะบ้าน',
+  'ระยะทาง', 'จุดสังเกต', 'URL Google Map', 'สินค้า', 'รุ่น', 'พ้อย', 'เลขไอดีกล้อง',
+  'ราคาเงินสด', 'ราคาเช่าซื้อ', 'ดาวน์แล้ว', 'เงื่อนไขการชำระ (เดือน)', 'ชำระเดือนละ', 'ค่าธรรมเนียมเช่าซื้อ/เดือน',
+  'ลิงก์โฟลเดอร์', 'ลิงก์ PDF', 'ลิงก์ Slides', 'ผู้ส่ง', 'Bill ID', 'POS Customer ID',
+];
+const SERIES_HEADERS = ['สาขา', 'พีเรียดที่', 'เลขเริ่มต้น', 'เลขล่าสุดที่ใช้', 'เลขถัดไป', 'จำนวนการ์ด', 'เริ่มเมื่อ', 'สถานะ'];
+const ACTIVE = 'ใช้งาน', CLOSED = 'ปิดแล้ว';
+
+/* ======================= Web endpoints ======================= */
+
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('PBD Customer Card')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function doPost(e) {
+  let req = {};
+  try { req = JSON.parse((e && e.postData && e.postData.contents) || '{}'); }
+  catch (err) { return json_({ ok: false, error: 'ข้อมูลที่ส่งมาไม่ถูกต้อง' }); }
+  return json_(api(req));
+}
+
+/** จุดเดียวที่แอปเรียก (ทั้ง fetch และ google.script.run) */
+function api(req) {
+  req = req || {};
+  try {
+    const allowed = auth_(req.key);
+    const action = req.action || 'submit';
+    if (action === 'whoami') return { ok: true, branches: allowed };
+    if (action === 'list') return { ok: true, rows: listCards_(allowed, req.branch) };
+    if (action === 'zip') return zipFolder_(allowed, req.account);
+    if (action === 'pdf') return pdfFile_(allowed, req.account);
+    if (action === 'posPending') return { ok: true, rows: posPending_(allowed, req.branch) };   // Pos.gs
+    if (action === 'posBill') return posBill_(allowed, req.billId);                              // Pos.gs
+
+    const branch = branchOf_(req, allowed);
+    if (action === 'series') return { ok: true, series: publicSeries_(getActiveSeries_(branch)) };
+
+    const lock = LockService.getScriptLock();
+    lock.waitLock(90000);
+    try {
+      if (action === 'startPeriod') return startPeriod_(branch, req.period, req.start);
+      if (action === 'submit') return Object.assign({ ok: true }, createCard(req, branch));
+    } finally { lock.releaseLock(); }
+    throw new Error('ไม่รู้จักคำสั่ง: ' + action);
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+}
+
+function auth_(key) {
+  const keys = CFG.ACCESS_KEYS;
+  const real = Object.keys(keys).filter(k => !/^ใส่/.test(k));
+  if (!real.length) throw new Error('ยังไม่ได้ตั้งรหัสเข้าใช้งานใน Code.gs (CFG.ACCESS_KEYS)');
+  const k = clean_(key);
+  if (!k || real.indexOf(k) < 0) throw new Error('รหัสเข้าใช้งานไม่ถูกต้อง');
+  const b = keys[k];
+  return b.indexOf('*') > -1 ? CFG.BRANCHES.slice() : b.map(x => String(x).toUpperCase());
+}
+
+function branchOf_(req, allowed) {
+  const b = clean_(req.branch || (req.fields && req.fields.branch)).toUpperCase();
+  if (!b) throw new Error('ไม่ได้ระบุสาขา');
+  if (allowed.indexOf(b) < 0) throw new Error('รหัสนี้ไม่มีสิทธิ์สาขา ' + b);
+  return b;
+}
+
+/* ======================= เลขที่บัญชี / พีเรียด ======================= */
+
+function parseAcc_(acc) {
+  const m = clean_(acc).toUpperCase().replace(/\s+/g, '').match(/^([A-Z]+)(\d+)$/);
+  if (!m) throw new Error('รูปแบบเลขที่บัญชีไม่ถูกต้อง (ตัวอักษรตามด้วยตัวเลข เช่น ZH2620221)');
+  return { prefix: m[1], digits: m[2] };
+}
+function nextAcc_(acc) {
+  const p = parseAcc_(acc);
+  const n = String(Number(p.digits) + 1);
+  return p.prefix + (n.length < p.digits.length ? ('0'.repeat(p.digits.length - n.length) + n) : n);
+}
+
+function getSeriesSheet_() {
+  const ss = getSheet_().getParent();
+  let sh = ss.getSheetByName('Series');
+  if (!sh) {
+    sh = ss.insertSheet('Series');
+    sh.appendRow(SERIES_HEADERS);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, SERIES_HEADERS.length).setFontWeight('bold').setBackground('#151515').setFontColor('#ffffff');
+    sh.getRange('C:E').setNumberFormat('@');
+  }
+  return sh;
+}
+
+function getActiveSeries_(branch) {
+  const sh = getSeriesSheet_();
+  const v = sh.getDataRange().getDisplayValues();
+  for (let i = v.length - 1; i >= 1; i--) {
+    if (v[i][0] === branch && v[i][7] === ACTIVE) {
+      return { row: i + 1, branch: v[i][0], period: v[i][1], start: v[i][2], lastUsed: v[i][3],
+               next: v[i][4], count: Number(v[i][5]) || 0, startedAt: v[i][6] };
+    }
+  }
+  return null;
+}
+function publicSeries_(s) { if (!s) return null; const o = Object.assign({}, s); delete o.row; return o; }
+
+function startPeriod_(branch, period, start) {
+  period = clean_(period);
+  if (!period) throw new Error('กรุณาระบุพีเรียดที่');
+  const p = parseAcc_(start);
+  const acc = p.prefix + p.digits;
+  if (accountsUsed_().has(acc)) throw new Error('เลขที่บัญชี ' + acc + ' ถูกใช้ไปแล้ว กรุณาใช้เลขอื่น');
+
+  const sh = getSeriesSheet_();
+  const old = getActiveSeries_(branch);
+  if (old) sh.getRange(old.row, 8).setValue(CLOSED);
+  sh.appendRow([branch, period, acc, '', acc, 0, now_(), ACTIVE]);
+  return { ok: true, series: publicSeries_(getActiveSeries_(branch)), closed: publicSeries_(old) };
+}
+
+function accountsUsed_() {
+  const sh = getSheet_();
+  const n = sh.getLastRow();
+  const set = new Set();
+  if (n < 2) return set;
+  sh.getRange(2, 3, n - 1, 1).getDisplayValues().forEach(r => r[0] && set.add(String(r[0]).toUpperCase()));
+  return set;
+}
+
+/* ======================= สร้างการ์ด ======================= */
+
+function createCard(req, branch) {
+  const f = Object.assign({}, req.fields || {});
+  const fullName = clean_(f.name);
+  if (!fullName) throw new Error('กรุณากรอกชื่อ-นามสกุล ลูกค้า');
+
+  // บิล POS ทำการ์ดได้ครั้งเดียว
+  const billId = clean_(req.posBillId);
+  if (billId) {
+    const usedBy = cardsByBill_()[billId];
+    if (usedBy) throw new Error('บิล POS ' + billId + ' ทำการ์ดไปแล้ว (เลขที่บัญชี ' + usedBy + ')');
+  }
+
+  // จองเลขที่บัญชีถัดไป (อยู่ใน lock แล้ว จึงไม่ซ้ำกัน)
+  const series = getActiveSeries_(branch);
+  if (!series) throw new Error('สาขา ' + branch + ' ยังไม่ได้เริ่มพีเรียด กรุณากด "เริ่มพีเรียดใหม่" และใส่เลขที่บัญชีชุดแรก');
+  const used = accountsUsed_();
+  let acc = series.next, guard = 0;
+  while (used.has(acc) && guard++ < 1000) acc = nextAcc_(acc);
+  f.account = acc;
+  f.period = series.period;
+
+  // QR ลูกค้า: ใช้ของแอปถ้าสร้างจากเลขเดียวกัน ไม่งั้นสร้างใหม่ฝั่งเซิร์ฟเวอร์
+  const imgs = Object.assign({}, req.images || {});
+  if (!imgs.qrCustomer || clean_(req.expectedAccount).toUpperCase() !== acc) {
+    imgs.qrCustomer = qrDataUrl_(acc);
+  }
+
+  const res = buildCard_(branch, f, imgs);
+
+  // อัปเดตพีเรียดหลังสร้างสำเร็จ
+  const sh = getSeriesSheet_();
+  sh.getRange(series.row, 4, 1, 3).setValues([[acc, nextAcc_(acc), series.count + 1]]);
+
+  logRow_(branch, acc, res.custName, f, res, req.sender, billId, clean_(req.posCustomerId));
+  res.account = acc;
+  res.period = series.period;
+  res.series = publicSeries_(getActiveSeries_(branch));
+  delete res.custName;
+  return res;
+}
+
+function buildCard_(branch, f, imgs) {
+  const acc = f.account;
+  const custName = withKhun_(clean_(f.name));
+  const baseName = safeName_(acc + '_' + custName + digitsTail_(f.cameraId, 4));
+
+  const branchFolder = getOrCreateFolder_(getRootFolder_(), CFG.BRANCH_FOLDER_PREFIX + branch);
+  const custFolder = findCustomerFolder_(branchFolder, acc) || branchFolder.createFolder(baseName);
+  if (custFolder.getName() !== baseName) custFolder.setName(baseName);
+
+  const blobs = {};
+  SLOTS.forEach(s => {
+    if (!imgs[s.key]) return;
+    const b = dataUrlToBlob_(imgs[s.key], s.no + '_' + s.label + '_' + custName);
+    custFolder.createFile(b);
+    blobs[s.key] = b;
+  });
+
+  const ver = nextVersion_(custFolder, baseName);
+  const cardName = ver > 1 ? baseName + ' (แก้ไข' + ver + ')' : baseName;
+  const tplId = CFG.TEMPLATE_ID[branch] || CFG.TEMPLATE_ID.DEFAULT;
+  if (!tplId || /ใส่_ID/.test(tplId)) throw new Error('ยังไม่ได้ตั้งค่า TEMPLATE_ID ใน Code.gs');
+  const copy = DriveApp.getFileById(tplId).makeCopy(cardName, custFolder);
+  const pres = SlidesApp.openById(copy.getId());
+
+  const address = f.sameAddress ? clean_(f.address) : (clean_(f.currentAddress) || clean_(f.address));
+  const text = {
+    'เลขที่บัญชี': acc, 'พีเรียดที่': clean_(f.period), 'โซน': clean_(f.zone),
+    'ชื่อเซลล์': clean_(f.saleName), 'ชื่อซุปเปอร์ไวเซอร์': clean_(f.supName), 'ชื่อผู้จัดการ': clean_(f.bmName),
+    'ชื่อ-นามสกุล ลูกค้า': custName, 'ที่อยู่': address, 'โทรศัพท์': clean_(f.phone),
+    'สินค้า': clean_(f.product), 'รุ่น': clean_(f.model), 'พ้อย': clean_(f.point), 'เลขไอดีกล้อง': clean_(f.cameraId),
+    'ราคาเงินสด': money_(f.cashPrice), 'ราคาเช่าซื้อ': money_(f.hpPrice), 'ดาวน์แล้ว': money_(f.down),
+    'ชำระเดือนละ': money_(f.monthly), 'เงื่อนไขการชำระ': clean_(f.term), 'ค่าธรรมเนียมเช่าซื้อ': money_(f.fee),
+  };
+  Object.keys(text).forEach(k => pres.replaceAllText('<<' + k + '>>', text[k] || ''));
+
+  pres.getSlides().forEach(slide => {
+    allElements_(slide.getPageElements()).forEach(el => {
+      if (el.getPageElementType() !== SlidesApp.PageElementType.SHAPE) return;
+      const shape = el.asShape();
+      const raw = shape.getText().asString();
+      if (raw.indexOf('<<') < 0 || raw.indexOf('แนบ') < 0) return;
+      const key = slotForPlaceholder_(raw.replace(/\s+/g, '').toLowerCase());
+      const slot = SLOTS.filter(s => s.key === key)[0];
+      if (slot && blobs[key]) shape.replaceWithImage(blobs[key], slot.crop);
+      else shape.getText().setText('');
+    });
+  });
+  pres.saveAndClose();
+
+  const pdf = custFolder.createFile(copy.getAs(MimeType.PDF).setName(cardName + '.pdf'));
+  return { folderUrl: custFolder.getUrl(), pdfUrl: pdf.getUrl(), slidesUrl: copy.getUrl(), name: cardName, custName: custName };
+}
+
+function qrDataUrl_(text) {
+  try {
+    const r = UrlFetchApp.fetch('https://quickchart.io/qr?size=600&margin=2&ecLevel=M&text=' + encodeURIComponent(text), { muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return null;
+    return 'data:image/png;base64,' + Utilities.base64Encode(r.getContent());
+  } catch (e) { return null; }
+}
+
+/* ======================= รายการการ์ด / ดาวน์โหลด ======================= */
+
+function readCards_() {
+  const sh = getSheet_();
+  const v = sh.getDataRange().getDisplayValues();
+  if (v.length < 2) return [];
+  const h = v[0], ix = name => h.indexOf(name);
+  const I = {
+    t: ix('ประทับเวลา'), b: ix('สาขา'), acc: ix('เลขที่บัญชี'), per: ix('พีเรียดที่'), zone: ix('โซน'),
+    sale: ix('ชื่อเซลล์'), name: ix('ชื่อ-นามสกุล ลูกค้า'), phone: ix('เบอร์โทรศัพท์'),
+    prod: ix('สินค้า'), model: ix('รุ่น'), cam: ix('เลขไอดีกล้อง'), hp: ix('ราคาเช่าซื้อ'),
+    folder: ix('ลิงก์โฟลเดอร์'), pdf: ix('ลิงก์ PDF'), bill: ix('Bill ID'),
+  };
+  const latest = {};
+  for (let i = 1; i < v.length; i++) {
+    const r = v[i];
+    const acc = String(r[I.acc] || '').toUpperCase();
+    if (!acc) continue;
+    latest[acc] = {
+      time: r[I.t], branch: r[I.b], account: acc, period: r[I.per], zone: r[I.zone], sale: r[I.sale],
+      name: r[I.name], phone: r[I.phone], product: r[I.prod], model: r[I.model], cameraId: r[I.cam],
+      hpPrice: r[I.hp], folderUrl: r[I.folder], pdfUrl: r[I.pdf], billId: I.bill > -1 ? r[I.bill] : '', versions: (latest[acc] ? latest[acc].versions : 0) + 1,
+    };
+  }
+  return Object.keys(latest).map(k => latest[k]);
+}
+
+function listCards_(allowed, branch) {
+  const b = clean_(branch).toUpperCase();
+  return readCards_()
+    .filter(r => allowed.indexOf(r.branch) > -1 && (!b || r.branch === b))
+    .sort((a, c) => (a.time < c.time ? 1 : -1));
+}
+
+function findCard_(allowed, account) {
+  const acc = clean_(account).toUpperCase();
+  const r = readCards_().filter(x => x.account === acc)[0];
+  if (!r) throw new Error('ไม่พบการ์ดเลขที่บัญชี ' + acc);
+  if (allowed.indexOf(r.branch) < 0) throw new Error('รหัสนี้ไม่มีสิทธิ์สาขา ' + r.branch);
+  return r;
+}
+function idFromUrl_(u) { const m = String(u || '').match(/(?:folders\/|\/d\/|id=)([\w-]{20,})/); return m ? m[1] : ''; }
+
+function zipFolder_(allowed, account) {
+  const r = findCard_(allowed, account);
+  const folder = DriveApp.getFolderById(idFromUrl_(r.folderUrl));
+  const blobs = [];
+  let size = 0;
+  const it = folder.getFiles();
+  while (it.hasNext()) {
+    const file = it.next();
+    if (file.getMimeType().indexOf('application/vnd.google-apps') === 0) continue;   // ข้าม Slides (มี PDF แล้ว)
+    size += file.getSize();
+    if (size > CFG.MAX_ZIP_MB * 1024 * 1024) throw new Error('โฟลเดอร์ใหญ่เกิน ' + CFG.MAX_ZIP_MB + ' MB กรุณาดาวน์โหลดจาก Google Drive');
+    blobs.push(file.getBlob().setName(file.getName()));
+  }
+  if (!blobs.length) throw new Error('โฟลเดอร์นี้ไม่มีไฟล์');
+  const name = folder.getName() + '.zip';
+  return { ok: true, name: name, mime: 'application/zip', b64: Utilities.base64Encode(Utilities.zip(blobs, name).getBytes()) };
+}
+
+function pdfFile_(allowed, account) {
+  const r = findCard_(allowed, account);
+  const file = DriveApp.getFileById(idFromUrl_(r.pdfUrl));
+  return { ok: true, name: file.getName(), mime: 'application/pdf', b64: Utilities.base64Encode(file.getBlob().getBytes()) };
+}
+
+/* ======================= เฟส 2: เชื่อม POS ======================= */
+
+/** POS (ฝั่งเซิร์ฟเวอร์) ส่ง {key, branch, fields, images} แบบเดียวกับแอป แล้วได้เลขที่บัญชีและลิงก์กลับไป */
+function createCardFromPos(posRecord) {
+  return api(Object.assign({ action: 'submit' }, posRecord));
+}
+
+/* ======================= Tools ======================= */
+
+/** รันครั้งแรก: สร้างโฟลเดอร์ "PBD Customer Card" และชีต "PBD Customer Card data" (ไม่ต้องมี template) */
+function setupSheet() {
+  getSeriesSheet_();
+  Logger.log('ชีตข้อมูล: ' + getSheet_().getParent().getUrl());
+  Logger.log('โฟลเดอร์หลัก: ' + getRootFolder_().getUrl());
+}
+
+function checkTemplate() {
+  const pres = SlidesApp.openById(CFG.TEMPLATE_ID.DEFAULT);
+  const found = { text: [], images: [] };
+  pres.getSlides().forEach(slide => allElements_(slide.getPageElements()).forEach(el => {
+    if (el.getPageElementType() !== SlidesApp.PageElementType.SHAPE) return;
+    const t = el.asShape().getText().asString();
+    (t.match(/<<[^>]+>>/g) || []).forEach(m => {
+      if (m.indexOf('แนบ') > -1) found.images.push(m.replace(/\s+/g, ' ') + ' → ' + slotForPlaceholder_(m.replace(/\s+/g, '').toLowerCase()));
+      else found.text.push(m);
+    });
+  }));
+  Logger.log('ช่องข้อความ: \n' + found.text.join('\n'));
+  Logger.log('กล่องรูป: \n' + found.images.join('\n'));
+  Logger.log('ทดสอบสร้าง QR: ' + (qrDataUrl_('TEST') ? 'ได้' : 'ไม่ได้'));
+  Logger.log('โฟลเดอร์หลัก: ' + getRootFolder_().getUrl());
+  getSeriesSheet_();
+  Logger.log('ชีตข้อมูล: ' + getSheet_().getParent().getUrl());
+}
+
+/* ======================= Helpers ======================= */
+
+function getRootFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = CFG.ROOT_FOLDER_ID || props.getProperty('ROOT_FOLDER_ID');
+  if (id) return DriveApp.getFolderById(id);
+  const f = DriveApp.createFolder('PBD Customer Card');
+  props.setProperty('ROOT_FOLDER_ID', f.getId());
+  return f;
+}
+function getOrCreateFolder_(parent, name) {
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+function findCustomerFolder_(parent, acc) {
+  const it = parent.getFolders();
+  while (it.hasNext()) { const f = it.next(); if (f.getName().indexOf(acc + '_') === 0) return f; }
+  return null;
+}
+function nextVersion_(folder, baseName) {
+  let n = 0;
+  const it = folder.getFilesByType(MimeType.PDF);
+  while (it.hasNext()) if (it.next().getName().indexOf(baseName) === 0) n++;
+  return n + 1;
+}
+function allElements_(els) {
+  let out = [];
+  els.forEach(el => {
+    if (el.getPageElementType() === SlidesApp.PageElementType.GROUP) out = out.concat(allElements_(el.asGroup().getChildren()));
+    else out.push(el);
+  });
+  return out;
+}
+function getSheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = CFG.SHEET_ID || props.getProperty('SHEET_ID');
+  let ss;
+  if (id) ss = SpreadsheetApp.openById(id);
+  else {
+    ss = SpreadsheetApp.create('PBD Customer Card data');
+    DriveApp.getFileById(ss.getId()).moveTo(getRootFolder_());
+    props.setProperty('SHEET_ID', ss.getId());
+  }
+  let sh = ss.getSheetByName('Cards');
+  if (!sh) {
+    sh = ss.getSheets()[0].setName('Cards');
+    sh.appendRow(SHEET_HEADERS);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, SHEET_HEADERS.length).setFontWeight('bold').setBackground('#E3242B').setFontColor('#ffffff');
+  } else if (sh.getLastColumn() < SHEET_HEADERS.length) {
+    // ชีตจากเวอร์ชันก่อน: เติมหัวคอลัมน์ใหม่ (Bill ID, POS Customer ID) ต่อท้าย
+    const n = sh.getLastColumn();
+    sh.getRange(1, n + 1, 1, SHEET_HEADERS.length - n).setValues([SHEET_HEADERS.slice(n)])
+      .setFontWeight('bold').setBackground('#E3242B').setFontColor('#ffffff');
+  }
+  return sh;
+}
+function logRow_(branch, acc, custName, f, res, sender, billId, posCustomerId) {
+  getSheet_().appendRow([
+    now_(), branch, acc, clean_(f.period), clean_(f.zone), clean_(f.saleName), clean_(f.supName), clean_(f.bmName),
+    "'" + clean_(f.idNo), custName, "'" + clean_(f.phone), clean_(f.address),
+    f.sameAddress ? clean_(f.address) : clean_(f.currentAddress), clean_(f.houseType),
+    clean_(f.distance), clean_(f.landmark), clean_(f.mapUrl), clean_(f.product), clean_(f.model), clean_(f.point),
+    "'" + clean_(f.cameraId), num_(f.cashPrice), num_(f.hpPrice), num_(f.down), clean_(f.term), num_(f.monthly), num_(f.fee),
+    res.folderUrl, res.pdfUrl, res.slidesUrl, clean_(sender), clean_(billId), clean_(posCustomerId),
+  ]);
+}
+function dataUrlToBlob_(dataUrl, name) {
+  const m = String(dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+  if (!m) throw new Error('รูปภาพไม่ถูกต้อง: ' + name);
+  const ext = m[1].indexOf('png') > -1 ? '.png' : '.jpg';
+  return Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], safeName_(name) + ext);
+}
+function withKhun_(name) { return 'คุณ' + name.replace(/^(นาย|นางสาว|นาง|น\.ส\.|คุณ)\s*/, '').trim(); }
+function digitsTail_(v, n) { const d = String(v || '').replace(/\D/g, ''); return d ? d.slice(-n) : ''; }
+function safeName_(s) { return String(s).replace(/[\\/:*?"<>|#]/g, '').replace(/\s+/g, ' ').trim(); }
+function clean_(v) { return v == null ? '' : String(v).trim(); }
+function num_(v) { const n = Number(String(v || '').replace(/[, ]/g, '')); return isNaN(n) || v === '' || v == null ? '' : n; }
+function money_(v) {
+  const n = num_(v);
+  if (n === '') return clean_(v);
+  const p = n.toFixed(2).split('.');
+  return p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (p[1] === '00' ? '' : '.' + p[1]);
+}
+function now_() { return Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd HH:mm:ss'); }
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }

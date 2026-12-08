@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>PBD Customer Card</title>
+<meta name="theme-color" content="#151515">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PBD Card">
+<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;600&family=Sarabun:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{--red:#E3242B;--red2:#b5161c;--ink:#151515;--mut:#6b6b6b;--line:#e4e4e4;--bg:#f3f3f4;--card:#fff;--ok:#16794a}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Sarabun,sans-serif;background:var(--bg);color:var(--ink);font-size:15px}
+  header{background:var(--ink);color:#fff;padding:12px 20px;padding-top:calc(12px + env(safe-area-inset-top));border-bottom:4px solid var(--red);position:sticky;top:0;z-index:5}
+  .hd{display:flex;gap:16px;align-items:center;justify-content:space-between;max-width:1360px;margin:0 auto;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand img{width:34px;height:34px;border-radius:8px}
+  .brand h1{font-family:Kanit;font-weight:600;margin:0;font-size:19px}
+  .tabs{display:flex;gap:4px}
+  .tab{font-family:Kanit;background:transparent;color:#cfcfcf;border:0;padding:8px 14px;border-radius:8px;font-size:15px;cursor:pointer}
+  .tab.on{background:#2a2a2a;color:#fff;box-shadow:inset 0 -3px 0 var(--red)}
+  .tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .tools select{width:auto;padding:6px 10px;background:#2a2a2a;color:#fff;border:1px solid #3a3a3a;font-family:Kanit}
+  .pill{font-family:Kanit;font-size:12px;border-radius:999px;padding:4px 10px;background:#2a2a2a;color:#fff;border:1px solid #3a3a3a;white-space:nowrap;cursor:default}
+  .pill.off{background:#5a1a1c;border-color:var(--red)}
+  .pill.q{background:#fff;color:var(--ink);cursor:pointer;display:none}
+  button.pill{cursor:pointer}
+  #installBtn{display:none;background:var(--red);border-color:var(--red)}
+  .bar{display:none;background:#fff4d6;border-bottom:1px solid #f0d58a;padding:10px 16px;font-size:14px;text-align:center}
+  .bar.on{display:block}
+  .bar button{margin-left:8px;padding:6px 10px;font-size:13px}
+  main{max-width:1360px;margin:0 auto;padding:18px 20px}
+  .view{display:none}.view.on{display:block}
+  section{background:var(--card);border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  h2{font-family:Kanit;font-weight:500;font-size:17px;margin:0 0 12px;padding-left:10px;border-left:4px solid var(--red)}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .span2{grid-column:span 2}.full{grid-column:1/-1}
+  label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
+  label .req{color:var(--red)}
+  input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--red);border-color:var(--red)}
+  input[readonly]{background:#f6f6f7;color:#333}
+  textarea{min-height:60px;resize:vertical}
+  .row{display:flex;gap:8px;align-items:center}
+  .chk{display:flex;gap:8px;align-items:center;font-weight:400;margin-top:6px}
+  .chk input{width:auto}
+  button{font-family:Kanit;font-size:15px;border:0;border-radius:8px;padding:9px 14px;cursor:pointer}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .btn{background:var(--red);color:#fff}.btn:hover:not(:disabled){background:var(--red2)}
+  .btn2{background:#fff;color:var(--ink);border:1px solid var(--line)}.btn2:hover{border-color:#bbb}
+  .btn3{background:var(--ink);color:#fff}
+  .sm{padding:5px 10px;font-size:13px}
+  .hint{font-size:12px;color:var(--mut);margin-top:4px}
+
+  /* เลขที่บัญชี / พีเรียด */
+  .series{display:flex;align-items:center;gap:16px;background:#151515;color:#fff;border-radius:12px;padding:14px 18px;margin-bottom:14px;flex-wrap:wrap}
+  .series .k{font-size:12px;color:#bdbdbd}
+  .series .v{font-family:Kanit;font-size:22px;font-weight:600;letter-spacing:.5px}
+  .series .v.acc{color:#ff6b70}
+  .series .grow{flex:1}
+  .series.none{background:#5a1a1c}
+
+  /* layout คอม: ฟอร์มซ้าย รูปขวา */
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;align-items:start}
+  .side{position:sticky;top:84px}
+  .imgs{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .slot{border:1px dashed #c9c9c9;border-radius:10px;padding:8px;text-align:center;position:relative;transition:.15s}
+  .slot.drag{border-color:var(--red);background:#fff3f3}
+  .slot b{display:block;font-size:12.5px;margin-bottom:6px}
+  .slot .pv{height:110px;border-radius:6px;background:#fafafa center/contain no-repeat;margin-bottom:6px;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:12px;cursor:pointer}
+  .slot input{font-size:11px;padding:4px}
+  .slot .x{position:absolute;top:5px;right:5px;background:#fff;border:1px solid var(--line);padding:1px 7px;font-size:12px;display:none}
+  .slot.has .x{display:block}.slot.has{border-style:solid;border-color:var(--red)}
+  .slot.auto input{display:none}
+  .submitBox{margin-top:12px;display:flex;gap:8px}
+  .submitBox .btn{flex:1;padding:13px;font-size:16px}
+  #map{width:100%;height:220px;border:0;border-radius:8px;display:none;margin-top:8px}
+
+  @media(max-width:1100px){.layout{grid-template-columns:1fr}.side{position:static}}
+  @media(max-width:760px){.grid{grid-template-columns:1fr 1fr}.span2{grid-column:1/-1}}
+  @media(max-width:520px){.grid{grid-template-columns:1fr}main{padding:12px}.imgs{grid-template-columns:1fr 1fr}.hd{gap:8px}}
+
+  /* รายการ */
+  .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px}
+  .filters > div{min-width:160px}
+  .filters .grow{flex:1;min-width:220px}
+  .stats{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+  .stat{background:#fff;border-radius:10px;padding:10px 14px;box-shadow:0 1px 3px rgba(0,0,0,.06);min-width:150px}
+  .stat .k{font-size:12px;color:var(--mut)}.stat .v{font-family:Kanit;font-size:22px;font-weight:600}
+  .tbl{overflow:auto;background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  table{width:100%;border-collapse:collapse;font-size:14px;min-width:980px}
+  th{position:sticky;top:0;background:#151515;color:#fff;font-family:Kanit;font-weight:500;text-align:left;padding:10px;white-space:nowrap}
+  td{padding:9px 10px;border-bottom:1px solid #eee;vertical-align:middle}
+  tr:hover td{background:#fafafa}
+  td.acc{font-family:Kanit;font-weight:600;white-space:nowrap}
+  td.act{white-space:nowrap}
+  td.act button{margin-right:4px}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:#eee;margin-left:4px}
+  .empty{padding:40px;text-align:center;color:var(--mut)}
+
+  .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:20;padding:16px}
+  .ov.on{display:flex}
+  .box{background:#fff;border-radius:14px;padding:22px;max-width:440px;width:100%;text-align:center;max-height:90vh;overflow:auto}
+  .box h3{font-family:Kanit;margin:6px 0 10px}
+  .box .lf{text-align:left;margin:10px 0}
+  .box a.lnk{display:block;margin:8px 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--ink);text-decoration:none;font-weight:600}
+  .box .btns{display:flex;gap:8px;justify-content:center;margin-top:12px}
+  .box .btns button{flex:1}
+  .bigacc{font-family:Kanit;font-size:28px;color:var(--red);font-weight:600;margin:4px 0}
+  .spin{width:42px;height:42px;border:4px solid #eee;border-top-color:var(--red);border-radius:50%;animation:s 1s linear infinite;margin:0 auto}
+  @keyframes s{to{transform:rotate(360deg)}}
+  .err{color:var(--red);font-size:13px;min-height:18px;margin-top:6px}
+  #qrTmp{position:absolute;left:-9999px}
+  .badge{display:none;background:var(--red);color:#fff;border-radius:999px;font-size:11px;padding:1px 7px;margin-left:4px;vertical-align:1px}
+  .posBanner{display:none;background:#fff;border:2px solid var(--red);border-radius:12px;padding:12px 16px;margin-bottom:14px;gap:12px;align-items:center;flex-wrap:wrap}
+  .posBanner.on{display:flex}
+  .posBanner .grow{flex:1;min-width:240px;font-size:14px}
+  .posBanner b.t{font-family:Kanit;font-size:16px}
+  .posBanner select{width:auto;max-width:420px}
+  .fromPos{background:#fff8e6 !important}
+  td .typ{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eee}
+  td .typ.hp{background:#ffe3e4;color:var(--red2)}
+</style>
+</head>
+<body>
+<header>
+  <div class="hd">
+    <div class="brand"><img src="icons/icon-192.png" alt=""><h1>PBD Customer Card</h1></div>
+    <nav class="tabs">
+      <button type="button" class="tab" data-v="pos">บิล POS รอทำการ์ด <span class="badge" id="posCount"></span></button>
+      <button type="button" class="tab on" data-v="form">บันทึกการ์ด</button>
+      <button type="button" class="tab" data-v="list">การ์ดที่ทำแล้ว</button>
+    </nav>
+    <div class="tools">
+      <select id="branch" title="สาขา"></select>
+      <span class="pill" id="net">ออนไลน์</span>
+      <span class="pill q" id="qPill" title="แตะเพื่อส่งตอนนี้"></span>
+      <button type="button" class="pill" id="installBtn">ติดตั้งแอป</button>
+      <button type="button" class="pill" id="logoutBtn">ออกจากระบบ</button>
+    </div>
+  </div>
+</header>
+<div class="bar" id="iosBar">ติดตั้งบน iPhone: แตะปุ่ม <b>แชร์</b> แล้วเลือก <b>เพิ่มไปยังหน้าจอโฮม</b>
+  <button type="button" class="btn2" onclick="dismissIos()">ปิด</button></div>
+<div class="bar" id="updBar">มีเวอร์ชันใหม่ของแอป <button type="button" class="btn" id="updBtn">อัปเดตเลย</button></div>
+
+<main>
+<!-- ================= บันทึกการ์ด ================= -->
+<div class="view on" id="v_form">
+  <div class="series" id="seriesBox">
+    <div><div class="k">พีเรียดที่</div><div class="v" id="sPeriod">–</div></div>
+    <div><div class="k">เลขที่บัญชีถัดไป</div><div class="v acc" id="sNext">–</div></div>
+    <div><div class="k">ทำแล้วในพีเรียดนี้</div><div class="v" id="sCount">–</div></div>
+    <div class="grow"><div class="k" id="sNote">กำลังโหลด...</div></div>
+    <button type="button" class="btn" id="newPeriodBtn">เริ่มพีเรียดใหม่</button>
+  </div>
+
+  <div class="posBanner" id="posBanner">
+    <div class="grow"><b class="t" id="pbTitle"></b><div class="hint" id="pbInfo"></div></div>
+    <div id="pbLineWrap" style="display:none"><label style="font-size:12px">สินค้าที่ทำการ์ด</label><select id="pbLine"></select></div>
+    <button type="button" class="btn2 sm" id="pbUnlink">ยกเลิกการเชื่อมบิล</button>
+  </div>
+
+  <form id="f" autocomplete="off">
+  <div class="layout">
+    <div>
+      <section>
+        <h2>1. ข้อมูลระบบและพนักงาน</h2>
+        <div class="grid">
+          <div><label>เลขที่บัญชี</label><input name="account" id="account" readonly placeholder="ระบบรันให้อัตโนมัติ"></div>
+          <div><label>พีเรียดที่</label><input name="period" id="period" readonly></div>
+          <div><label>ชื่อเซลล์</label><input name="saleName"></div>
+          <div><label>ชื่อซุปเปอร์ไวเซอร์</label><input name="supName"></div>
+          <div><label>ชื่อผู้จัดการ</label><input name="bmName"></div>
+        </div>
+        <div class="hint">เลขที่บัญชีจริงจะถูกจองตอนกดบันทึก (ถ้ามีคนบันทึกพร้อมกัน ระบบจะให้เลขถัดไปโดยไม่ซ้ำ)</div>
+      </section>
+
+      <section>
+        <h2>2. ข้อมูลลูกค้าและพื้นที่</h2>
+        <div class="grid">
+          <div><label>ชื่อ-นามสกุล ลูกค้า <span class="req">*</span></label><input name="name" required placeholder="ไม่ต้องใส่คำนำหน้า"></div>
+          <div><label>เลขประจำตัวประชาชน</label><input name="idNo" inputmode="numeric" maxlength="17"></div>
+          <div><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel"></div>
+          <div class="full"><label>ที่อยู่ตามบัตรประชาชน</label><textarea name="address"></textarea>
+            <label class="chk"><input type="checkbox" name="sameAddress" id="same" checked> ที่อยู่ปัจจุบันเหมือนกับที่อยู่ตามบัตร</label></div>
+          <div class="full" id="curWrap" style="display:none"><label>ที่อยู่ปัจจุบัน</label><textarea name="currentAddress"></textarea></div>
+          <div><label>ลักษณะบ้าน</label>
+            <select name="houseType"><option value="">-- เลือกลักษณะบ้าน --</option>
+              <option>บ้านเดี่ยว</option><option>ทาวน์เฮาส์/ทาวน์โฮม</option><option>ตึกแถว/อาคารพาณิชย์</option>
+              <option>ร้านค้า</option><option>บ้านไม้</option><option>ตลาด/แผงลอย</option><option>บ้านปูนชั้นเดียว</option>
+              <option>บ้านครึ่งไม้ครึ่งปูน</option><option>คอนโด/อพาร์ทเม้นท์</option><option>บ้านเช่า</option><option>อื่นๆ</option>
+            </select></div>
+          <div><label>โซน (ตำบล/อำเภอ)</label><input name="zone"></div>
+          <div><label>ระยะทาง</label><input name="distance" placeholder="เช่น 12 กม."></div>
+          <div class="full"><label>สถานที่ใกล้เคียง (จุดสังเกต)</label><input name="landmark"></div>
+          <div class="full"><label>URL Google Map</label>
+            <div class="row"><input name="mapUrl" id="mapUrl" placeholder="วางลิงก์ Google Maps">
+              <button type="button" class="btn2" id="mapBtn">แสดงแผนที่</button></div>
+            <iframe id="map" loading="lazy"></iframe>
+            <div class="hint">QR Code แผนที่สร้างจากลิงก์นี้อัตโนมัติ</div></div>
+        </div>
+      </section>
+
+      <section>
+        <h2>3. ข้อมูลสินค้าและการเงิน</h2>
+        <div class="grid">
+          <div><label>สินค้า</label><input name="product"></div>
+          <div><label>รุ่น</label><input name="model"></div>
+          <div><label>เลขไอดีกล้อง</label><input name="cameraId"></div>
+          <div><label>พ้อย (Point)</label><input name="point" inputmode="decimal"></div>
+          <div><label>ราคาเงินสด (บาท)</label><input name="cashPrice" inputmode="decimal"></div>
+          <div><label>ราคาเช่าซื้อ (บาท)</label><input name="hpPrice" inputmode="decimal"></div>
+          <div><label>ดาวน์แล้ว (บาท)</label><input name="down" inputmode="decimal"></div>
+          <div><label>เงื่อนไขการชำระ (เดือน)</label><input name="term" inputmode="numeric"></div>
+          <div><label>ชำระเดือนละ (บาท)</label><input name="monthly" inputmode="decimal"></div>
+          <div><label>ค่าธรรมเนียมเช่าซื้อ/เดือน</label><input name="fee" inputmode="decimal"></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="side">
+      <section>
+        <h2>4. รูปภาพแนบ</h2>
+        <div style="margin-bottom:10px"><label style="font-size:13px">อัปโหลดรูปรวดเดียว (.zip)</label>
+          <input type="file" id="zip" accept=".zip">
+          <div class="hint">ชื่อไฟล์ใน ZIP มีคำว่า บัตร / ออเดอร์ / ลูกค้า / บ้าน / แผนที่</div></div>
+        <div class="imgs" id="imgs"></div>
+        <div class="hint">ลากรูปจากเครื่องมาวางในช่องได้เลย · รูปถูกย่อขนาดอัตโนมัติ</div>
+        <div class="submitBox">
+          <button type="button" class="btn2" id="clearBtn">ล้าง</button>
+          <button type="submit" class="btn" id="submitBtn">บันทึกและสร้างการ์ด PDF</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  </form>
+</div>
+
+<!-- ================= บิล POS รอทำการ์ด ================= -->
+<div class="view" id="v_pos">
+  <div class="filters">
+    <div class="grow"><label>ค้นหา</label><input id="pq" placeholder="ชื่อลูกค้า / เบอร์โทร / เลขบิล / สินค้า"></div>
+    <div><label>ประเภท</label><select id="pType"><option value="">ทั้งหมด</option><option value="ผ่อน">ผ่อน</option><option value="สด">สด</option></select></div>
+    <div><label>ทีม</label><select id="pTeam"><option value="">ทุกทีม</option></select></div>
+    <div><button type="button" class="btn3" id="posReload">โหลดใหม่</button></div>
+  </div>
+  <div class="hint" style="margin:-4px 0 10px">บิลจาก PBD POS ที่มีลูกค้าและยังไม่ได้ทำการ์ด (ไม่รวมบิลที่ถูกยกเลิก) · กด "ทำการ์ด" แล้วฟอร์มจะเติมข้อมูลให้ เหลือแนบรูปและกรอกส่วนที่ POS ไม่มี</div>
+  <div class="tbl"><table>
+    <thead><tr><th>วันที่ขาย</th><th>เลขบิล</th><th>ลูกค้า</th><th>เบอร์โทร</th><th>สินค้า</th><th>ประเภท</th><th>ยอดบิล</th><th>ค้างชำระ</th><th>เซลล์ / ทีม</th><th></th></tr></thead>
+    <tbody id="ptb"><tr><td colspan="10" class="empty">กำลังโหลด...</td></tr></tbody>
+  </table></div>
+</div>
+
+<!-- ================= การ์ดที่ทำแล้ว ================= -->
+<div class="view" id="v_list">
+  <div class="filters">
+    <div class="grow"><label>ค้นหา</label><input id="q" placeholder="ชื่อลูกค้า / เลขที่บัญชี / เบอร์โทร / เลขไอดีกล้อง"></div>
+    <div><label>พีเรียด</label><select id="fPeriod"><option value="">ทุกพีเรียด</option></select></div>
+    <div><label>เซลล์</label><select id="fSale"><option value="">ทุกคน</option></select></div>
+    <div><button type="button" class="btn3" id="reloadBtn">โหลดใหม่</button></div>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="k">การ์ดที่แสดง</div><div class="v" id="stShown">0</div></div>
+    <div class="stat"><div class="k">ทั้งหมดของสาขา</div><div class="v" id="stAll">0</div></div>
+    <div class="stat"><div class="k">วันนี้</div><div class="v" id="stToday">0</div></div>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>วันที่บันทึก</th><th>เลขที่บัญชี</th><th>พีเรียด</th><th>ชื่อลูกค้า</th><th>เบอร์โทร</th><th>สินค้า / รุ่น</th><th>ไอดีกล้อง</th><th>เซลล์</th><th>ดาวน์โหลด</th></tr></thead>
+    <tbody id="tb"><tr><td colspan="9" class="empty">กำลังโหลด...</td></tr></tbody>
+  </table></div>
+</div>
+</main>
+
+<div class="ov" id="ov"><div class="box" id="box"></div></div>
+<div id="qrTmp"></div>
+
+<script>
+/* ===== ตั้งค่า: URL /exec ของ Web app ===== */
+const GAS_URL = 'ใส่_URL_WEB_APP_EXEC';
+
+const SLOTS = [
+  {key:'idcard',      label:'1. หลักฐาน / บัตร', zip:['บัตร','หลักฐาน']},
+  {key:'order',       label:'2. ใบสั่งซื้อ',     zip:['ออเดอร์','ใบสั่งซื้อ','order']},
+  {key:'custProduct', label:'3. ลูกค้าคู่สินค้า', zip:['ลูกค้า']},
+  {key:'house',       label:'4. บ้านลูกค้า',    zip:['บ้าน']},
+  {key:'map',         label:'5. รูปแผนที่',      zip:['แผนที่','map']},
+  {key:'qrMap',       label:'6. QR แผนที่ (อัตโนมัติ)'},
+  {key:'qrCustomer',  label:'7. QR ลูกค้า (อัตโนมัติ)', auto:true},
+];
+const images = {}, manual = {};
+const $ = s => document.querySelector(s);
+const form = $('#f');
+const LS = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} },
+  del(k){ try { localStorage.removeItem(k); } catch(e){} },
+};
+let KEY = LS.get('pbdCardKey', '');
+let BRANCHES = LS.get('pbdCardBranches', []);
+let SERIES = null;
+
+/* ================= API ================= */
+function api(req){
+  req = Object.assign({key: KEY}, req);
+  if (window.google && google.script && google.script.run){
+    return new Promise((res, rej) => google.script.run.withSuccessHandler(res).withFailureHandler(rej).api(req));
+  }
+  if (/ใส่_URL/.test(GAS_URL)) return Promise.reject(new Error('ยังไม่ได้ตั้งค่า GAS_URL ในไฟล์ index.html'));
+  return fetch(GAS_URL, {method:'POST', body: JSON.stringify(req)}).then(r => r.json());
+}
+function isNetErr(err){ return err instanceof TypeError || /network|failed to fetch|load failed/i.test(String(err && err.message)); }
+
+/* ================= เข้าสู่ระบบ ================= */
+function showLogin(msg){
+  showBox(`<h3>เข้าสู่ระบบ PBD Customer Card</h3>
+    <div class="lf"><label>รหัสเข้าใช้งานสาขา</label><input id="keyIn" type="password" autocomplete="current-password"></div>
+    <div class="err" id="keyErr">${esc(msg||'')}</div>
+    <div class="btns"><button class="btn" id="keyBtn">เข้าสู่ระบบ</button></div>`, true);
+  const go = async () => {
+    const k = $('#keyIn').value.trim(); if (!k) return;
+    $('#keyBtn').disabled = true; $('#keyErr').textContent = 'กำลังตรวจสอบ...';
+    try {
+      const r = await api({action:'whoami', key:k});
+      if (!r.ok) throw new Error(r.error);
+      KEY = k; BRANCHES = r.branches; LS.set('pbdCardKey', k); LS.set('pbdCardBranches', BRANCHES);
+      hideBox(); boot();
+    } catch(e){ $('#keyErr').textContent = isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message; $('#keyBtn').disabled = false; }
+  };
+  $('#keyBtn').onclick = go;
+  $('#keyIn').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  setTimeout(() => $('#keyIn').focus(), 50);
+}
+$('#logoutBtn').onclick = () => {
+  if (!confirm('ออกจากระบบ? (รายการที่รอส่งยังอยู่ในเครื่อง)')) return;
+  KEY = ''; LS.del('pbdCardKey'); LS.del('pbdCardBranches'); showLogin();
+};
+
+function fillBranches(){
+  const sel = $('#branch'), qb = (new URLSearchParams(location.search).get('b') || '').toUpperCase();
+  const saved = LS.get('pbdCardBranch', '');
+  sel.innerHTML = BRANCHES.map(b => `<option>${b}</option>`).join('');
+  sel.value = BRANCHES.includes(qb) ? qb : (BRANCHES.includes(saved) ? saved : BRANCHES[0]);
+}
+$('#branch').addEventListener('change', () => { LS.set('pbdCardBranch', $('#branch').value); loadSeries(); loadPos(curView !== 'pos'); if (curView === 'list') loadList(); });
+const branch = () => $('#branch').value;
+
+/* ================= เลขที่บัญชี / พีเรียด ================= */
+function renderSeries(s, offline){
+  SERIES = s;
+  const box = $('#seriesBox');
+  box.classList.toggle('none', !s);
+  $('#sPeriod').textContent = s ? s.period : '–';
+  $('#sNext').textContent = s ? s.next : 'ยังไม่ได้เริ่ม';
+  $('#sCount').textContent = s ? s.count + ' ใบ' : '–';
+  $('#sNote').innerHTML = !s
+    ? `สาขา ${branch()} ยังไม่มีพีเรียด — กด <b>เริ่มพีเรียดใหม่</b> แล้วใส่เลขที่บัญชีชุดแรก`
+    : `เริ่มที่ ${esc(s.start)} · เมื่อ ${esc(s.startedAt)}${s.lastUsed ? ' · ล่าสุด ' + esc(s.lastUsed) : ''}${offline ? '<br>⚠️ ออฟไลน์: เลขจริงจะได้ตอนส่งข้อมูล' : ''}`;
+  form.account.value = s ? s.next : '';
+  form.period.value = s ? s.period : '';
+  makeQrCustomer();
+}
+async function loadSeries(){
+  const b = branch(), cacheKey = 'pbdCardSeries_' + b;
+  renderSeries(LS.get(cacheKey, null), !navigator.onLine);
+  if (!navigator.onLine) return;
+  try {
+    const r = await api({action:'series', branch:b});
+    if (!r.ok) throw new Error(r.error);
+    if (b !== branch()) return;
+    LS.set(cacheKey, r.series); renderSeries(r.series);
+  } catch(e){
+    if (/รหัส/.test(e.message)) return showLogin(e.message);
+    $('#sNote').textContent = 'โหลดข้อมูลพีเรียดไม่ได้: ' + (isNetErr(e) ? 'ไม่มีสัญญาณ' : e.message);
+  }
+}
+
+$('#newPeriodBtn').onclick = () => {
+  const s = SERIES;
+  showBox(`<h3>เริ่มพีเรียดใหม่ — สาขา ${esc(branch())}</h3>
+    ${s ? `<p style="font-size:14px">พีเรียด <b>${esc(s.period)}</b> (ทำแล้ว ${s.count} ใบ ล่าสุด ${esc(s.lastUsed || '-')}) จะถูกปิด และเริ่มรันเลขชุดใหม่</p>` : '<p style="font-size:14px">ใส่เลขที่บัญชีชุดแรก หลังจากนี้ระบบจะรันเลขต่อให้อัตโนมัติ</p>'}
+    <div class="lf"><label>พีเรียดที่</label><input id="npPeriod" placeholder="เช่น 26"></div>
+    <div class="lf"><label>เลขที่บัญชีเริ่มต้น</label><input id="npStart" placeholder="เช่น ${esc(branch())}2620221" style="text-transform:uppercase"></div>
+    <div class="hint" id="npPrev"></div>
+    <div class="err" id="npErr"></div>
+    <div class="btns"><button class="btn2" onclick="hideBox()">ยกเลิก</button><button class="btn" id="npBtn">เริ่มพีเรียด</button></div>`);
+  const prev = () => {
+    const v = $('#npStart').value.trim().toUpperCase(), m = v.match(/^([A-Z]+)(\d+)$/);
+    $('#npPrev').textContent = m ? `ใบแรก ${v} → ถัดไป ${nextAcc(v)} → ${nextAcc(nextAcc(v))} ...` : '';
+  };
+  $('#npStart').addEventListener('input', prev);
+  $('#npBtn').onclick = async () => {
+    const period = $('#npPeriod').value.trim(), start = $('#npStart').value.trim().toUpperCase().replace(/\s+/g,'');
+    if (!period) return $('#npErr').textContent = 'กรุณาใส่พีเรียดที่';
+    if (!/^[A-Z]+\d+$/.test(start)) return $('#npErr').textContent = 'เลขที่บัญชีต้องเป็นตัวอักษรตามด้วยตัวเลข เช่น ZH2620221';
+    if (!confirm(`ยืนยันเริ่มพีเรียด ${period} ที่เลข ${start}?`)) return;
+    $('#npBtn').disabled = true; $('#npErr').textContent = 'กำลังบันทึก...';
+    try {
+      const r = await api({action:'startPeriod', branch:branch(), period, start});
+      if (!r.ok) throw new Error(r.error);
+      LS.set('pbdCardSeries_' + branch(), r.series); renderSeries(r.series); hideBox();
+    } catch(e){ $('#npErr').textContent = isNetErr(e) ? 'ต้องออนไลน์จึงจะเริ่มพีเรียดได้' : e.message; $('#npBtn').disabled = false; }
+  };
+  setTimeout(() => $('#npPeriod').focus(), 50);
+};
+function nextAcc(acc){
+  const m = acc.match(/^([A-Z]+)(\d+)$/); if (!m) return acc;
+  const n = String(Number(m[2]) + 1);
+  return m[1] + n.padStart(m[2].length, '0');
+}
+
+/* ================= ช่องรูป ================= */
+$('#imgs').innerHTML = SLOTS.map(s => `
+  <div class="slot${s.auto ? ' auto' : ''}" id="s_${s.key}" data-k="${s.key}">
+    <button type="button" class="x" data-k="${s.key}">ลบ</button>
+    <b>${s.label}</b>
+    <div class="pv" id="pv_${s.key}" data-k="${s.key}">${s.auto ? 'สร้างจากเลขที่บัญชี' : 'คลิกหรือลากรูปมาวาง'}</div>
+    <input type="file" accept="image/*" data-k="${s.key}">
+  </div>`).join('');
+
+function setImg(key, dataUrl, isManual){
+  if (dataUrl) images[key] = dataUrl; else delete images[key];
+  if (isManual !== undefined) manual[key] = isManual && !!dataUrl;
+  const pv = $('#pv_'+key), s = SLOTS.find(x => x.key === key);
+  pv.style.backgroundImage = dataUrl ? `url(${dataUrl})` : '';
+  pv.textContent = dataUrl ? '' : (s.auto ? 'สร้างจากเลขที่บัญชี' : 'คลิกหรือลากรูปมาวาง');
+  $('#s_'+key).classList.toggle('has', !!dataUrl && !s.auto);
+}
+const imgsEl = $('#imgs');
+imgsEl.addEventListener('change', async e => {
+  const k = e.target.dataset.k, file = e.target.files && e.target.files[0];
+  if (k && file) setImg(k, await compress(file), true);
+});
+imgsEl.addEventListener('click', e => {
+  const k = e.target.dataset.k; if (!k) return;
+  if (e.target.classList.contains('x')){
+    setImg(k, null, false); $(`#s_${k} input`).value = '';
+    if (k === 'qrMap') makeQrMap();
+  } else if (e.target.classList.contains('pv') && !SLOTS.find(s => s.key === k).auto){
+    $(`#s_${k} input`).click();
+  }
+});
+['dragenter','dragover'].forEach(ev => imgsEl.addEventListener(ev, e => {
+  const sl = e.target.closest('.slot'); if (!sl || sl.classList.contains('auto')) return;
+  e.preventDefault(); sl.classList.add('drag');
+}));
+['dragleave','drop'].forEach(ev => imgsEl.addEventListener(ev, e => { const sl = e.target.closest('.slot'); if (sl) sl.classList.remove('drag'); }));
+imgsEl.addEventListener('drop', async e => {
+  const sl = e.target.closest('.slot'); if (!sl || sl.classList.contains('auto')) return;
+  e.preventDefault();
+  const file = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
+  if (file) setImg(sl.dataset.k, await compress(file), true);
+});
+
+function compress(file, max=1600, q=0.82){
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      let w = img.width, h = img.height;
+      const r = Math.min(1, max / Math.max(w, h)); w = Math.round(w*r); h = Math.round(h*r);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,w,h); g.drawImage(img,0,0,w,h);
+      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = () => rej(new Error('อ่านรูปไม่ได้: ' + file.name));
+    img.src = url;
+  });
+}
+
+/* ================= QR ================= */
+function qrData(text){
+  if (typeof QRCode === 'undefined') return null;
+  const box = $('#qrTmp'); box.innerHTML = '';
+  new QRCode(box, {text, width:600, height:600, correctLevel: QRCode.CorrectLevel.M});
+  const c = box.querySelector('canvas');
+  return c ? c.toDataURL('image/png') : null;
+}
+function makeQrCustomer(){ const v = form.account.value.trim(); setImg('qrCustomer', v ? qrData(v) : null); }
+function makeQrMap(){ if (manual.qrMap) return; const v = form.mapUrl.value.trim(); setImg('qrMap', v ? qrData(v) : null); }
+form.mapUrl.addEventListener('input', debounce(makeQrMap, 400));
+
+/* ================= แผนที่ / ที่อยู่ ================= */
+function latLng(u){
+  const m = u.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || u.match(/[?&](?:q|query|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/) || u.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || u.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
+  return m ? m[1] + ',' + m[2] : null;
+}
+$('#mapBtn').onclick = () => {
+  const u = form.mapUrl.value.trim(); if (!u) return;
+  const ll = latLng(u), fr = $('#map');
+  if (ll){ fr.src = `https://maps.google.com/maps?q=${ll}&z=16&output=embed`; fr.style.display = 'block'; }
+  else { fr.style.display = 'none'; window.open(u, '_blank'); }
+  makeQrMap();
+};
+const syncSame = () => $('#curWrap').style.display = $('#same').checked ? 'none' : 'block';
+$('#same').addEventListener('change', syncSame);
+
+/* ================= ZIP ================= */
+$('#zip').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  if (typeof JSZip === 'undefined') return alert('ยังโหลดตัวเปิด ZIP ไม่ได้ กรุณาเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่');
+  try {
+    const zip = await JSZip.loadAsync(file); let n = 0;
+    for (const entry of Object.values(zip.files)){
+      if (entry.dir || !/\.(jpe?g|png|webp|gif)$/i.test(entry.name)) continue;
+      const base = entry.name.split('/').pop().toLowerCase();
+      const slot = ['house','idcard','order','map','custProduct'].map(k => SLOTS.find(s => s.key === k)).find(s => s.zip.some(z => base.includes(z)));
+      if (!slot) continue;
+      const blob = await entry.async('blob');
+      setImg(slot.key, await compress(new File([blob], base, {type: blob.type || 'image/jpeg'})), true); n++;
+    }
+    alert(n ? `นำเข้ารูปจาก ZIP ${n} รูป` : 'ไม่พบรูปที่ชื่อตรงกับหัวข้อใน ZIP');
+  } catch(err){ alert('เปิดไฟล์ ZIP ไม่ได้: ' + err.message); }
+  e.target.value = '';
+});
+
+/* ================= ร่าง ================= */
+const DRAFT = 'pbdCardDraft';
+const NO_DRAFT = ['account','period'];
+function getFields(){
+  const o = {};
+  Array.from(form.elements).forEach(el => {
+    if (!el.name || el.type === 'file') return;
+    o[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  });
+  return o;
+}
+function saveDraft(){ const d = getFields(); NO_DRAFT.forEach(k => delete d[k]); LS.set(DRAFT, d); }
+function loadDraft(){
+  const d = LS.get(DRAFT, null); if (!d) return;
+  Object.keys(d).forEach(k => { const el = form.elements[k]; if (!el || NO_DRAFT.includes(k)) return;
+    if (el.type === 'checkbox') el.checked = !!d[k]; else el.value = d[k]; });
+}
+form.addEventListener('input', debounce(saveDraft, 600));
+
+function resetForm(keepStaff){
+  const keep = {saleName: form.saleName.value, supName: form.supName.value, bmName: form.bmName.value};
+  form.reset();
+  if (keepStaff) Object.keys(keep).forEach(k => { form.elements[k].value = keep[k]; });
+  SLOTS.forEach(s => setImg(s.key, null, false));
+  $('#map').style.display = 'none'; syncSame(); renderSeries(SERIES);
+  POSLINK = null; LS.del('pbdCardPos'); renderPosBanner();
+  LS.del(DRAFT); saveDraft();
+}
+$('#clearBtn').onclick = () => { if (confirm('ล้างข้อมูลและรูปทั้งหมด?')) resetForm(false); };
+
+/* ================= บันทึก ================= */
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  const fields = getFields();
+  if (!fields.name) return alert('กรุณากรอกชื่อลูกค้า');
+  if (!SERIES && navigator.onLine) return alert('สาขานี้ยังไม่ได้เริ่มพีเรียด กรุณากด "เริ่มพีเรียดใหม่" ก่อน');
+  const missing = ['idcard','order','custProduct','house'].filter(k => !images[k]).map(k => SLOTS.find(s => s.key === k).label);
+  if (missing.length && !confirm('ยังไม่ได้แนบ:\n' + missing.join('\n') + '\n\nบันทึกต่อหรือไม่?')) return;
+
+  const imgs = Object.assign({}, images);
+  const payload = {action:'submit', key:KEY, branch:branch(), fields, images:imgs, expectedAccount:fields.account, queuedAt:new Date().toISOString()};
+  if (POSLINK){ payload.posBillId = POSLINK.bill.billId; payload.posCustomerId = POSLINK.bill.customerId; }
+  if (!navigator.onLine){ delete payload.expectedAccount; delete imgs.qrCustomer; await queueAndReset(payload); return; }
+
+  showBox(`<div class="spin"></div><h3>กำลังสร้างการ์ด...</h3><p>ใช้เวลาประมาณ 20–40 วินาที กรุณาอย่าปิดหน้านี้</p>`, true);
+  try {
+    const r = await api(payload);
+    if (!r.ok) throw new Error(r.error || 'ไม่ทราบสาเหตุ');
+    LS.set('pbdCardSeries_' + branch(), r.series); SERIES = r.series;
+    resetForm(true);
+    showBox(`<div style="font-size:40px">✅</div><h3>บันทึกสำเร็จ</h3>
+      <div class="bigacc">${esc(r.account)}</div><p>${esc(r.name)}</p>
+      <div class="btns"><button class="btn2" onclick="dl('pdf','${esc(r.account)}',this)">ดาวน์โหลด PDF</button>
+      <button class="btn2" onclick="dl('zip','${esc(r.account)}',this)">ดาวน์โหลดโฟลเดอร์</button></div>
+      <a class="lnk" href="${r.folderUrl}" target="_blank" rel="noopener">เปิดใน Google Drive</a>
+      <div class="btns"><button class="btn" onclick="hideBox()">ทำการ์ดถัดไป</button></div>`);
+    listCache = null;
+    if (payload.posBillId && posCache){ posCache.rows = posCache.rows.filter(x => x.billId !== payload.posBillId); renderPos(); }
+  } catch(err){
+    if (isNetErr(err)){ delete payload.expectedAccount; delete imgs.qrCustomer; await queueAndReset(payload); return; }
+    showBox(`<div style="font-size:40px">⚠️</div><h3>บันทึกไม่สำเร็จ</h3><p>${esc(err.message)}</p>
+      <div class="btns"><button class="btn" onclick="hideBox()">ปิด</button></div>`);
+  }
+});
+
+/* ================= คิวส่งภายหลัง ================= */
+function qDb(){
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('pbdCardQueue', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('q', {keyPath:'id', autoIncrement:true});
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function qTx(mode, fn){
+  const db = await qDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('q', mode), st = tx.objectStore('q'); let out;
+    const r = fn(st); if (r) r.onsuccess = () => out = r.result;
+    tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error);
+  });
+}
+const qAdd = p => qTx('readwrite', st => st.add(p));
+const qAll = () => qTx('readonly', st => st.getAll());
+const qDel = id => qTx('readwrite', st => st.delete(id));
+
+async function queueAndReset(payload){
+  try {
+    await qAdd(payload); resetForm(true); await refreshQ();
+    showBox(`<div style="font-size:40px">📥</div><h3>บันทึกไว้ในเครื่องแล้ว</h3>
+      <p>ไม่มีสัญญาณ ระบบจะส่งข้อมูลของ <b>${esc(payload.fields.name)}</b> และจองเลขที่บัญชีให้อัตโนมัติเมื่อกลับมาออนไลน์<br>อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์จนกว่าจะส่งเสร็จ</p>
+      <div class="btns"><button class="btn" onclick="hideBox()">ตกลง</button></div>`);
+  } catch(e){
+    showBox(`<div style="font-size:40px">⚠️</div><h3>บันทึกในเครื่องไม่สำเร็จ</h3><p>${esc(e.message)}<br>ข้อมูลยังอยู่ในฟอร์ม ลองใหม่เมื่อมีสัญญาณ</p>
+      <div class="btns"><button class="btn" onclick="hideBox()">ปิด</button></div>`);
+  }
+}
+async function refreshQ(){
+  let n = 0; try { n = (await qAll()).length; } catch(e){}
+  const p = $('#qPill'); p.textContent = `รอส่ง ${n} รายการ`; p.style.display = n ? 'inline-block' : 'none';
+}
+let flushing = false;
+async function flushQ(manualTap){
+  if (flushing || !navigator.onLine || !KEY) return;
+  flushing = true;
+  const done = [], failed = [];
+  try {
+    for (const it of await qAll()){
+      try {
+        const r = await api(Object.assign({}, it, {key: it.key || KEY}));
+        if (r && r.ok){ await qDel(it.id); done.push(`${r.account} — ${it.fields.name}`); }
+        else failed.push(`${it.fields.name}: ${r && r.error || 'ไม่ทราบสาเหตุ'}`);
+      } catch(err){ if (isNetErr(err)) break; failed.push(`${it.fields.name}: ${err.message}`); }
+      await refreshQ();
+    }
+  } finally { flushing = false; await refreshQ(); }
+  if (done.length){ listCache = null; loadSeries(); }
+  if (done.length || failed.length || manualTap){
+    let h = '';
+    if (done.length) h += `<div style="font-size:40px">✅</div><h3>ส่งข้อมูลที่ค้างไว้แล้ว ${done.length} รายการ</h3><p>${done.map(esc).join('<br>')}</p>`;
+    if (failed.length) h += `<h3>ยังส่งไม่ได้</h3><p style="text-align:left">${failed.map(esc).join('<br>')}</p>`;
+    if (!h) h = '<h3>ไม่มีรายการที่ส่งได้ตอนนี้</h3>';
+    showBox(h + `<div class="btns"><button class="btn" onclick="hideBox()">ตกลง</button></div>`);
+  }
+}
+$('#qPill').onclick = () => flushQ(true);
+
+/* ================= การ์ดที่ทำแล้ว ================= */
+let listCache = null, curView = 'form';
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  curView = t.dataset.v;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v_' + curView));
+  if (curView === 'list' && (!listCache || listCache.branch !== branch())) loadList();
+  if (curView === 'pos') loadPos(posCache && posCache.branch === branch());
+});
+$('#reloadBtn').onclick = () => loadList();
+['input','change'].forEach(ev => { $('#q').addEventListener(ev, debounce(renderList, 200)); });
+$('#fPeriod').onchange = renderList; $('#fSale').onchange = renderList;
+
+async function loadList(){
+  $('#tb').innerHTML = '<tr><td colspan="9" class="empty">กำลังโหลด...</td></tr>';
+  try {
+    const r = await api({action:'list', branch:branch()});
+    if (!r.ok) throw new Error(r.error);
+    listCache = {branch: branch(), rows: r.rows};
+    const uniq = k => [...new Set(r.rows.map(x => x[k]).filter(Boolean))];
+    const per = uniq('period').sort((a,b) => String(b).localeCompare(String(a), 'th', {numeric:true}));
+    $('#fPeriod').innerHTML = '<option value="">ทุกพีเรียด</option>' + per.map(p => `<option>${esc(p)}</option>`).join('');
+    if (SERIES && per.includes(SERIES.period)) $('#fPeriod').value = SERIES.period;
+    $('#fSale').innerHTML = '<option value="">ทุกคน</option>' + uniq('sale').sort().map(p => `<option>${esc(p)}</option>`).join('');
+    renderList();
+  } catch(e){
+    if (/รหัส/.test(e.message)) return showLogin(e.message);
+    $('#tb').innerHTML = `<tr><td colspan="9" class="empty">โหลดไม่ได้: ${esc(isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)}</td></tr>`;
+  }
+}
+function renderList(){
+  if (!listCache) return;
+  const q = $('#q').value.trim().toLowerCase(), per = $('#fPeriod').value, sale = $('#fSale').value;
+  const today = new Date().toLocaleDateString('sv-SE', {timeZone:'Asia/Bangkok'});
+  const all = listCache.rows;
+  const rows = all.filter(r => (!per || r.period === per) && (!sale || r.sale === sale) &&
+    (!q || [r.account, r.name, r.phone, r.cameraId, r.product, r.model].join(' ').toLowerCase().includes(q)));
+  $('#stShown').textContent = rows.length; $('#stAll').textContent = all.length;
+  $('#stToday').textContent = all.filter(r => String(r.time).startsWith(today)).length;
+  $('#tb').innerHTML = rows.length ? rows.map(r => `<tr>
+      <td>${esc(fmtTime(r.time))}</td>
+      <td class="acc">${esc(r.account)}${r.versions > 1 ? `<span class="tag">แก้ไข ${r.versions - 1}</span>` : ''}${r.billId ? `<span class="tag" title="บิล POS ${esc(r.billId)}">POS</span>` : ''}</td>
+      <td>${esc(r.period)}</td><td>${esc(r.name)}</td><td>${esc(r.phone)}</td>
+      <td>${esc(r.product)}${r.model ? ' / ' + esc(r.model) : ''}</td><td>${esc(r.cameraId)}</td><td>${esc(r.sale)}</td>
+      <td class="act"><button class="btn2 sm" onclick="dl('pdf','${esc(r.account)}',this)">PDF</button><button class="btn sm" onclick="dl('zip','${esc(r.account)}',this)">โฟลเดอร์ .zip</button><a href="${esc(r.folderUrl)}" target="_blank" rel="noopener" class="hint">Drive</a></td>
+    </tr>`).join('') : '<tr><td colspan="9" class="empty">ไม่พบการ์ดตามเงื่อนไข</td></tr>';
+}
+function fmtTime(t){
+  const m = String(t).match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${Number(m[1]) + 543} ${m[4]}` : t;
+}
+async function dl(kind, account, btn){
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'กำลังเตรียม...';
+  try {
+    const r = await api({action: kind, account});
+    if (!r.ok) throw new Error(r.error);
+    const bin = atob(r.b64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u8], {type: r.mime}));
+    const a = document.createElement('a'); a.href = url; a.download = r.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch(e){ alert('ดาวน์โหลดไม่สำเร็จ: ' + (isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)); }
+  btn.disabled = false; btn.textContent = old;
+}
+
+/* ================= บิล POS รอทำการ์ด (เฟส 2) ================= */
+let posCache = null, POSLINK = LS.get('pbdCardPos', null);
+const money = n => Number(n || 0).toLocaleString('th-TH');
+
+async function loadPos(silent){
+  if (!silent) $('#ptb').innerHTML = '<tr><td colspan="10" class="empty">กำลังโหลดบิลจาก POS...</td></tr>';
+  try {
+    const r = await api({action:'posPending', branch:branch()});
+    if (!r.ok) throw new Error(r.error);
+    posCache = {branch: branch(), rows: r.rows};
+    const teams = [...new Set(r.rows.map(x => x.team).filter(Boolean))].sort();
+    const cur = $('#pTeam').value;
+    $('#pTeam').innerHTML = '<option value="">ทุกทีม</option>' + teams.map(t => `<option>${esc(t)}</option>`).join('');
+    if (teams.includes(cur)) $('#pTeam').value = cur;
+    renderPos();
+  } catch(e){
+    if (/รหัส/.test(e.message)) return showLogin(e.message);
+    if (!silent) $('#ptb').innerHTML = `<tr><td colspan="10" class="empty">โหลดบิล POS ไม่ได้: ${esc(isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)}</td></tr>`;
+  }
+}
+function renderPos(){
+  if (!posCache) return;
+  const all = posCache.rows;
+  const c = $('#posCount'); c.textContent = all.length; c.style.display = all.length ? 'inline-block' : 'none';
+  const q = $('#pq').value.trim().toLowerCase(), typ = $('#pType').value, team = $('#pTeam').value;
+  const rows = all.filter(r => (!typ || r.types.includes(typ)) && (!team || r.team === team) &&
+    (!q || [r.billId, r.name, r.phone, r.items].join(' ').toLowerCase().includes(q)));
+  $('#ptb').innerHTML = rows.length ? rows.map(r => `<tr>
+      <td>${esc(fmtTime(r.date + ' ' + (r.time || '00:00')))}</td>
+      <td class="acc">${esc(r.billId)}</td><td>${esc(r.name)}</td><td>${esc(r.phone)}</td>
+      <td>${esc(r.items)}</td>
+      <td>${r.types.split(' / ').map(t => `<span class="typ${t.includes('ผ่อน') ? ' hp' : ''}">${esc(t)}</span>`).join(' ')}</td>
+      <td>${money(r.total)}</td><td>${r.outstanding ? money(r.outstanding) : '-'}</td>
+      <td>${esc(r.seller)}<div class="hint">${esc(r.team)}</div></td>
+      <td><button class="btn sm" onclick="usePosBill('${esc(r.billId)}',this)">ทำการ์ด</button></td>
+    </tr>`).join('') : `<tr><td colspan="10" class="empty">${all.length ? 'ไม่พบบิลตามเงื่อนไข' : 'ไม่มีบิลที่รอทำการ์ด 🎉'}</td></tr>`;
+}
+$('#posReload').onclick = () => loadPos();
+$('#pq').addEventListener('input', debounce(renderPos, 200));
+$('#pType').onchange = renderPos; $('#pTeam').onchange = renderPos;
+
+const POS_FIELDS = ['name','phone','address','zone','landmark','saleName','supName','bmName'];
+const LINE_FIELDS = ['product','model','point','cashPrice','hpPrice','down','term','monthly'];
+
+async function usePosBill(billId, btn){
+  const hasData = form.name.value.trim() || Object.keys(images).some(k => k !== 'qrCustomer' && k !== 'qrMap');
+  if (hasData && !confirm('ฟอร์มมีข้อมูลอยู่แล้ว ต้องการแทนที่ด้วยข้อมูลจากบิล ' + billId + ' หรือไม่?')) return;
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'กำลังดึง...';
+  try {
+    const r = await api({action:'posBill', billId});
+    if (!r.ok) throw new Error(r.error);
+    if (r.bill.branch !== branch() && BRANCHES.includes(r.bill.branch)){ $('#branch').value = r.bill.branch; LS.set('pbdCardBranch', r.bill.branch); loadSeries(); }
+    resetForm(false);
+    POSLINK = {bill: r.bill, lines: r.lines, sel: r.mainLine};
+    POS_FIELDS.forEach(k => setField(k, r.fields[k]));
+    applyLine(r.mainLine);
+    LS.set('pbdCardPos', POSLINK); saveDraft();
+    renderPosBanner();
+    document.querySelector('.tab[data-v="form"]').click();
+    window.scrollTo({top:0, behavior:'smooth'});
+  } catch(e){ alert('ดึงข้อมูลบิลไม่สำเร็จ: ' + (isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)); if (/ทำการ์ดไปแล้ว|VOID/.test(e.message)) loadPos(true); }
+  btn.disabled = false; btn.textContent = old;
+}
+function setField(k, v){
+  const el = form.elements[k]; if (!el) return;
+  el.value = v || '';
+  el.classList.toggle('fromPos', !!v);
+}
+function applyLine(i){
+  if (!POSLINK) return;
+  POSLINK.sel = Number(i);
+  const l = POSLINK.lines[POSLINK.sel];
+  LINE_FIELDS.forEach(k => setField(k, l.fields[k]));
+  LS.set('pbdCardPos', POSLINK); saveDraft();
+}
+function renderPosBanner(){
+  const b = $('#posBanner');
+  if (!POSLINK){ b.classList.remove('on'); document.querySelectorAll('.fromPos').forEach(el => el.classList.remove('fromPos')); return; }
+  const x = POSLINK.bill;
+  $('#pbTitle').textContent = `ทำการ์ดจากบิล POS ${x.billId}`;
+  $('#pbInfo').innerHTML = `ขายวันที่ ${esc(fmtTime(x.date + ' ' + (x.time || '00:00')))} · ทีม ${esc(x.team)} · ยอดบิล ${money(x.total)} บาท${x.outstanding ? ' · ค้างชำระ ' + money(x.outstanding) + ' บาท' : ''}<br>ช่องสีเหลืองมาจาก POS (แก้ไขได้) · ยังต้องกรอก: เลขบัตรประชาชน, เลขไอดีกล้อง, ลักษณะบ้าน, แผนที่ และแนบรูป`;
+  const multi = POSLINK.lines.length > 1;
+  $('#pbLineWrap').style.display = multi ? 'block' : 'none';
+  if (multi){
+    $('#pbLine').innerHTML = POSLINK.lines.map((l, i) => `<option value="${i}">${esc(l.itemName)}${l.qty > 1 ? ' ×' + l.qty : ''} — ${esc(l.type)} ${money(l.full)}</option>`).join('');
+    $('#pbLine').value = POSLINK.sel;
+  }
+  b.classList.add('on');
+}
+$('#pbLine').onchange = e => applyLine(e.target.value);
+$('#pbUnlink').onclick = () => {
+  if (!confirm('ยกเลิกการเชื่อมกับบิล POS? (ข้อมูลในฟอร์มยังอยู่ แต่การ์ดจะไม่ผูกกับบิลนี้)')) return;
+  POSLINK = null; LS.del('pbdCardPos'); renderPosBanner();
+};
+
+/* ================= สถานะสัญญาณ / ติดตั้ง / SW ================= */
+function setNet(){
+  const on = navigator.onLine, el = $('#net');
+  el.textContent = on ? 'ออนไลน์' : 'ออฟไลน์'; el.classList.toggle('off', !on);
+  if (on && KEY){ flushQ(); loadSeries(); }
+}
+window.addEventListener('online', setNet);
+window.addEventListener('offline', setNet);
+
+let deferredPrompt = null;
+const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; $('#installBtn').style.display = 'inline-block'; });
+$('#installBtn').onclick = async () => { if (!deferredPrompt) return; deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('#installBtn').style.display = 'none'; };
+window.addEventListener('appinstalled', () => $('#installBtn').style.display = 'none');
+function dismissIos(){ $('#iosBar').classList.remove('on'); LS.set('pbdIosHint', 1); }
+if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone && !LS.get('pbdIosHint', 0)) $('#iosBar').classList.add('on');
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && !(window.google && google.script)){
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const showUpd = w => { $('#updBar').classList.add('on'); $('#updBtn').onclick = () => w.postMessage('skipWaiting'); };
+    if (reg.waiting && navigator.serviceWorker.controller) showUpd(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) showUpd(w); });
+    });
+  }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded){ reloaded = true; location.reload(); } });
+}
+
+/* ================= utils / start ================= */
+let boxLocked = false;
+function showBox(h, lock){ boxLocked = !!lock; $('#box').innerHTML = h; $('#ov').classList.add('on'); }
+function hideBox(){ boxLocked = false; $('#ov').classList.remove('on'); }
+$('#ov').addEventListener('click', e => { if (e.target.id === 'ov' && !boxLocked) hideBox(); });
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function debounce(fn, ms){ let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+function boot(){
+  fillBranches(); loadDraft(); syncSame(); loadSeries(); makeQrMap(); refreshQ(); setNet();
+  if (POSLINK){ renderPosBanner(); POS_FIELDS.concat(LINE_FIELDS).forEach(k => { const el = form.elements[k]; if (el && el.value) el.classList.add('fromPos'); }); }
+  if (navigator.onLine) loadPos(true);
+}
+refreshQ();
+if (!KEY || !BRANCHES.length) showLogin(); else boot();
+</script>
+</body>
+</html>
