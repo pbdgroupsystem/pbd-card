@@ -59,7 +59,7 @@ const SHEET_HEADERS = [
   'เลขประจำตัวประชาชน', 'ชื่อ-นามสกุล ลูกค้า', 'เบอร์โทรศัพท์', 'ที่อยู่ตามบัตร', 'ที่อยู่ปัจจุบัน', 'ลักษณะบ้าน',
   'ระยะทาง', 'จุดสังเกต', 'URL Google Map', 'สินค้า', 'รุ่น', 'พ้อย', 'เลขไอดีกล้อง',
   'ราคาเงินสด', 'ราคาเช่าซื้อ', 'ดาวน์แล้ว', 'เงื่อนไขการชำระ (เดือน)', 'ชำระเดือนละ', 'ค่าธรรมเนียมเช่าซื้อ/เดือน',
-  'ลิงก์โฟลเดอร์', 'ลิงก์ PDF', 'ลิงก์ Slides', 'ผู้ส่ง', 'Bill ID', 'POS Customer ID', 'สถานะการ์ด', 'ข้อผิดพลาด',
+  'ลิงก์โฟลเดอร์', 'ลิงก์ PDF', 'ลิงก์ Slides', 'ผู้ส่ง', 'Bill ID', 'POS Customer ID', 'สถานะการ์ด', 'ข้อผิดพลาด', 'POS ชิ้น',
 ];
 const SERIES_HEADERS = ['สาขา', 'พีเรียดที่', 'เลขเริ่มต้น', 'เลขล่าสุดที่ใช้', 'เลขถัดไป', 'จำนวนการ์ด', 'เริ่มเมื่อ', 'สถานะ'];
 const ACTIVE = 'ใช้งาน', CLOSED = 'ปิดแล้ว';
@@ -224,12 +224,9 @@ function createCard(req, branch) {
                        series: publicSeries_(getActiveSeries_(branch)) };
   }
 
-  // บิล POS ทำการ์ดได้ครั้งเดียว
+  // บิล POS: การ์ด 1 ใบต่อสินค้า 1 ชิ้น — ชิ้นเดียวกันทำการ์ดได้ครั้งเดียว (Pos.gs)
   const billId = clean_(req.posBillId);
-  if (billId) {
-    const usedBy = cardsByBill_()[billId];
-    if (usedBy) throw new Error('บิล POS ' + billId + ' ทำการ์ดไปแล้ว (เลขที่บัญชี ' + usedBy + ')');
-  }
+  const posUnit = billId ? claimPosUnit_(billId, clean_(req.posUnit), f.model) : '';
 
   // จองเลขที่บัญชีถัดไป (อยู่ใน lock แล้ว จึงไม่ซ้ำกัน)
   const series = getActiveSeries_(branch);
@@ -259,7 +256,7 @@ function createCard(req, branch) {
 
   // ลงชีต Cards (ยังไม่มีลิงก์ PDF)
   const res = { folderUrl: folder.getUrl(), pdfUrl: '', slidesUrl: '', status: CARD_PENDING, error: '' };
-  logRow_(branch, acc, custName, f, res, req.sender, billId, clean_(req.posCustomerId));
+  logRow_(branch, acc, custName, f, res, req.sender, billId, clean_(req.posCustomerId), posUnit);
 
   // เพิ่มงานสร้างการ์ด
   const job = { branch: branch, fields: f, fileIds: fileIds, baseName: baseName };
@@ -267,7 +264,7 @@ function createCard(req, branch) {
   kickJobs_();
 
   return { account: acc, period: series.period, name: baseName, folderUrl: folder.getUrl(), status: CARD_PENDING,
-           series: publicSeries_(getActiveSeries_(branch)) };
+           posBillId: billId, posUnit: posUnit, series: publicSeries_(getActiveSeries_(branch)) };
 }
 
 /* ---------- งานเบื้องหลัง ---------- */
@@ -457,7 +454,7 @@ function readCards_() {
     t: ix('ประทับเวลา'), b: ix('สาขา'), acc: ix('เลขที่บัญชี'), per: ix('พีเรียดที่'), zone: ix('โซน'),
     sale: ix('ชื่อเซลล์'), name: ix('ชื่อ-นามสกุล ลูกค้า'), phone: ix('เบอร์โทรศัพท์'),
     prod: ix('สินค้า'), model: ix('รุ่น'), cam: ix('เลขไอดีกล้อง'), hp: ix('ราคาเช่าซื้อ'),
-    folder: ix('ลิงก์โฟลเดอร์'), pdf: ix('ลิงก์ PDF'), bill: ix('Bill ID'), st: ix('สถานะการ์ด'), err: ix('ข้อผิดพลาด'),
+    folder: ix('ลิงก์โฟลเดอร์'), pdf: ix('ลิงก์ PDF'), bill: ix('Bill ID'), unit: ix('POS ชิ้น'), st: ix('สถานะการ์ด'), err: ix('ข้อผิดพลาด'),
   };
   const latest = {};
   for (let i = 1; i < v.length; i++) {
@@ -467,7 +464,7 @@ function readCards_() {
     latest[acc] = {
       time: r[I.t], branch: r[I.b], account: acc, period: r[I.per], zone: r[I.zone], sale: r[I.sale],
       name: r[I.name], phone: r[I.phone], product: r[I.prod], model: r[I.model], cameraId: r[I.cam],
-      hpPrice: r[I.hp], folderUrl: r[I.folder], pdfUrl: r[I.pdf], billId: I.bill > -1 ? r[I.bill] : '',
+      hpPrice: r[I.hp], folderUrl: r[I.folder], pdfUrl: r[I.pdf], billId: I.bill > -1 ? r[I.bill] : '', posUnit: I.unit > -1 ? r[I.unit] : '',
       status: (I.st > -1 && r[I.st]) || (r[I.pdf] ? CARD_DONE : CARD_PENDING), error: I.err > -1 ? r[I.err] : '',
       versions: (latest[acc] ? latest[acc].versions : 0) + 1,
     };
@@ -615,14 +612,14 @@ function getSheet_() {
     sh.setFrozenRows(1);
     sh.getRange(1, 1, 1, SHEET_HEADERS.length).setFontWeight('bold').setBackground('#E3242B').setFontColor('#ffffff');
   } else if (sh.getLastColumn() < SHEET_HEADERS.length) {
-    // ชีตจากเวอร์ชันก่อน: เติมหัวคอลัมน์ใหม่ (Bill ID, POS Customer ID) ต่อท้าย
+    // ชีตจากเวอร์ชันก่อน: เติมหัวคอลัมน์ใหม่ (Bill ID, POS Customer ID, POS ชิ้น) ต่อท้าย
     const n = sh.getLastColumn();
     sh.getRange(1, n + 1, 1, SHEET_HEADERS.length - n).setValues([SHEET_HEADERS.slice(n)])
       .setFontWeight('bold').setBackground('#E3242B').setFontColor('#ffffff');
   }
   return sh;
 }
-function logRow_(branch, acc, custName, f, res, sender, billId, posCustomerId) {
+function logRow_(branch, acc, custName, f, res, sender, billId, posCustomerId, posUnit) {
   getSheet_().appendRow([
     now_(), branch, acc, clean_(f.period), clean_(f.zone), clean_(f.saleName), clean_(f.supName), clean_(f.bmName),
     "'" + clean_(f.idNo), custName, "'" + clean_(f.phone), clean_(f.address),
@@ -630,7 +627,7 @@ function logRow_(branch, acc, custName, f, res, sender, billId, posCustomerId) {
     clean_(f.distance), clean_(f.landmark), clean_(f.mapUrl), clean_(f.product), clean_(f.model), clean_(f.point),
     "'" + clean_(f.cameraId), num_(f.cashPrice), num_(f.hpPrice), num_(f.down), clean_(f.term), num_(f.monthly), num_(f.fee),
     res.folderUrl, res.pdfUrl, res.slidesUrl, clean_(sender), clean_(billId), clean_(posCustomerId),
-    res.status || CARD_DONE, res.error || '',
+    res.status || CARD_DONE, res.error || '', clean_(posUnit),
   ]);
 }
 function dataUrlToBlob_(dataUrl, name) {

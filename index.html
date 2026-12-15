@@ -172,7 +172,7 @@
 
   <div class="posBanner" id="posBanner">
     <div class="grow"><b class="t" id="pbTitle"></b><div class="hint" id="pbInfo"></div></div>
-    <div id="pbLineWrap" style="display:none"><label style="font-size:12px">สินค้าที่ทำการ์ด</label><select id="pbLine"></select></div>
+    <div id="pbLineWrap" style="display:none"><label style="font-size:12px">สินค้าชิ้นที่ทำการ์ดใบนี้</label><select id="pbLine"></select></div>
     <button type="button" class="btn2 sm" id="pbUnlink">ยกเลิกการเชื่อมบิล</button>
   </div>
 
@@ -260,7 +260,7 @@
     <div><label>ทีม</label><select id="pTeam"><option value="">ทุกทีม</option></select></div>
     <div><button type="button" class="btn3" id="posReload">โหลดใหม่</button></div>
   </div>
-  <div class="hint" style="margin:-4px 0 10px">บิลจาก PBD POS ที่มีลูกค้าและยังไม่ได้ทำการ์ด (ไม่รวมบิลที่ถูกยกเลิก) · กด "ทำการ์ด" แล้วฟอร์มจะเติมข้อมูลให้ เหลือแนบรูปและกรอกส่วนที่ POS ไม่มี</div>
+  <div class="hint" style="margin:-4px 0 10px">บิลจาก PBD POS ที่มีลูกค้าและยังทำการ์ดไม่ครบ (ไม่รวมบิลที่ถูกยกเลิก) · การ์ด 1 ใบต่อสินค้า 1 ชิ้น เช่น ผ่อนกล้อง 2 ตัว = 2 ใบ (ไม่นับอุปกรณ์เสริม ค่าบริการ และของแถม) · กด "ทำการ์ด" แล้วฟอร์มจะเติมข้อมูลให้ เหลือแนบรูปและกรอกส่วนที่ POS ไม่มี</div>
   <div class="tbl"><table>
     <thead><tr><th>วันที่ขาย</th><th>เลขบิล</th><th>ลูกค้า</th><th>เบอร์โทร</th><th>สินค้า</th><th>ประเภท</th><th>ยอดบิล</th><th>ค้างชำระ</th><th>เซลล์ / ทีม</th><th></th></tr></thead>
     <tbody id="ptb"><tr><td colspan="10" class="empty">กำลังโหลด...</td></tr></tbody>
@@ -569,16 +569,40 @@ form.addEventListener('submit', async e => {
 
   const payload = {action:'submit', key:KEY, branch:branch(), fields, images:Object.assign({}, images),
     expectedAccount:fields.account, clientId:newId(), queuedAt:new Date().toISOString(), qstatus:'pending'};
-  if (POSLINK){ payload.posBillId = POSLINK.bill.billId; payload.posCustomerId = POSLINK.bill.customerId; }
+  const posUnit = POSLINK ? POSLINK.units[POSLINK.sel] : null;
+  if (POSLINK){
+    payload.posBillId = POSLINK.bill.billId; payload.posCustomerId = POSLINK.bill.customerId;
+    if (posUnit && posUnit.key) payload.posUnit = posUnit.key;
+  }
   try { await qAdd(payload); }
   catch(err){ return alert('บันทึกในเครื่องไม่สำเร็จ: ' + err.message + '\nข้อมูลยังอยู่ในฟอร์ม'); }
 
   // เลขที่บัญชีถัดไป (คาดการณ์) สำหรับการ์ดใบต่อไป — เลขจริงได้จากเซิร์ฟเวอร์
   if (SERIES){ SERIES = Object.assign({}, SERIES, {next: nextAcc(SERIES.next), count: SERIES.count + 1}); }
-  if (payload.posBillId && posCache){ posCache.rows = posCache.rows.filter(x => x.billId !== payload.posBillId); renderPos(); }
-  resetForm(true);
+  if (payload.posBillId && posCache){
+    posCache.rows = posCache.rows.filter(x => {
+      if (x.billId !== payload.posBillId) return true;
+      x.cardsDone = (x.cardsDone || 0) + 1;
+      return x.cardsTotal && x.cardsDone < x.cardsTotal;
+    });
+    renderPos();
+  }
+  // บิลนี้ยังมีสินค้าชิ้นอื่นที่ต้องทำการ์ด → เก็บข้อมูลลูกค้าและรูปไว้ เปลี่ยนเป็นชิ้นถัดไป
+  let left = 0;
+  if (posUnit){
+    posUnit.account = 'รอส่ง';
+    const next = POSLINK.units.findIndex(u => !u.account);
+    left = POSLINK.units.filter(u => !u.account).length;
+    if (next > -1){
+      form.cameraId.value = '';
+      applyLine(next); renderPosBanner(); renderSeries(SERIES); saveDraft();
+    }
+  }
+  if (!left) resetForm(true);
   await refreshQ();
-  toast(`📥 บันทึก <b>${esc(fields.name)}</b> แล้ว — กำลังส่งในเบื้องหลัง ทำการ์ดถัดไปได้เลย`);
+  toast(left
+    ? `📥 บันทึก <b>${esc(fields.name)}</b> แล้ว — บิลนี้เหลืออีก <b>${left} ใบ</b> ข้อมูลลูกค้าและรูปยังอยู่ ใส่เลขไอดีกล้องของตัวถัดไปแล้วกดบันทึกได้เลย`
+    : `📥 บันทึก <b>${esc(fields.name)}</b> แล้ว — กำลังส่งในเบื้องหลัง ทำการ์ดถัดไปได้เลย`);
   window.scrollTo({top:0, behavior:'smooth'});
   flushQ();
 });
@@ -731,7 +755,7 @@ function renderList(){
   $('#tb').innerHTML = rows.length ? rows.map(r => `<tr>
       <td>${esc(fmtTime(r.time))}</td>
       <td>${stBadge(r)}</td>
-      <td class="acc">${esc(r.account)}${r.versions > 1 ? `<span class="tag">แก้ไข ${r.versions - 1}</span>` : ''}${r.billId ? `<span class="tag" title="บิล POS ${esc(r.billId)}">POS</span>` : ''}</td>
+      <td class="acc">${esc(r.account)}${r.versions > 1 ? `<span class="tag">แก้ไข ${r.versions - 1}</span>` : ''}${r.billId ? `<span class="tag" title="บิล POS ${esc(r.billId)}${r.posUnit ? ' ชิ้น ' + esc(r.posUnit) : ''}">POS</span>` : ''}</td>
       <td>${esc(r.period)}</td><td>${esc(r.name)}</td><td>${esc(r.phone)}</td>
       <td>${esc(r.product)}${r.model ? ' / ' + esc(r.model) : ''}</td><td>${esc(r.cameraId)}</td><td>${esc(r.sale)}</td>
       <td class="act">${r.status === 'ผิดพลาด' ? `<button class="btn sm" onclick="retryCard('${esc(r.account)}',this)">ลองใหม่</button>` : `<button class="btn2 sm" ${r.pdfUrl ? '' : 'disabled title="กำลังสร้าง PDF"'} onclick="dl('pdf','${esc(r.account)}',this)">PDF</button>`}<button class="btn sm" onclick="dl('zip','${esc(r.account)}',this)">โฟลเดอร์ .zip</button><a href="${esc(r.folderUrl)}" target="_blank" rel="noopener" class="hint">Drive</a></td>
@@ -772,6 +796,7 @@ async function dl(kind, account, btn){
 
 /* ================= บิล POS รอทำการ์ด (เฟส 2) ================= */
 let posCache = null, POSLINK = LS.get('pbdCardPos', null);
+if (POSLINK && !POSLINK.units) POSLINK.units = POSLINK.lines || [];   // ข้อมูลจากแอปเวอร์ชันก่อน
 const money = n => Number(n || 0).toLocaleString('th-TH');
 
 async function loadPos(silent){
@@ -800,11 +825,11 @@ function renderPos(){
   $('#ptb').innerHTML = rows.length ? rows.map(r => `<tr>
       <td>${esc(fmtTime(r.date + ' ' + (r.time || '00:00')))}</td>
       <td class="acc">${esc(r.billId)}</td><td>${esc(r.name)}</td><td>${esc(r.phone)}</td>
-      <td>${esc(r.items)}</td>
+      <td>${esc(r.items)}${r.cardsTotal > 1 ? `<div class="hint">การ์ด ${r.cardsDone}/${r.cardsTotal} ใบ</div>` : ''}</td>
       <td>${r.types.split(' / ').map(t => `<span class="typ${t.includes('ผ่อน') ? ' hp' : ''}">${esc(t)}</span>`).join(' ')}</td>
       <td>${money(r.total)}</td><td>${r.outstanding ? money(r.outstanding) : '-'}</td>
       <td>${esc(r.seller)}<div class="hint">${esc(r.team)}</div></td>
-      <td><button class="btn sm" onclick="usePosBill('${esc(r.billId)}',this)">ทำการ์ด</button></td>
+      <td><button class="btn sm" onclick="usePosBill('${esc(r.billId)}',this)">${r.cardsDone ? 'ทำใบที่ ' + (r.cardsDone + 1) : 'ทำการ์ด'}</button></td>
     </tr>`).join('') : `<tr><td colspan="10" class="empty">${all.length ? 'ไม่พบบิลตามเงื่อนไข' : 'ไม่มีบิลที่รอทำการ์ด 🎉'}</td></tr>`;
 }
 $('#posReload').onclick = () => loadPos();
@@ -823,14 +848,15 @@ async function usePosBill(billId, btn){
     if (!r.ok) throw new Error(r.error);
     if (r.bill.branch !== branch() && BRANCHES.includes(r.bill.branch)){ $('#branch').value = r.bill.branch; LS.set('pbdCardBranch', r.bill.branch); loadSeries(); }
     resetForm(false);
-    POSLINK = {bill: r.bill, lines: r.lines, sel: r.mainLine};
+    const sel = r.mainUnit != null ? r.mainUnit : r.mainLine;
+    POSLINK = {bill: r.bill, units: r.units || r.lines, sel};
     POS_FIELDS.forEach(k => setField(k, r.fields[k]));
-    applyLine(r.mainLine);
+    applyLine(sel);
     LS.set('pbdCardPos', POSLINK); saveDraft();
     renderPosBanner();
     document.querySelector('.tab[data-v="form"]').click();
     window.scrollTo({top:0, behavior:'smooth'});
-  } catch(e){ alert('ดึงข้อมูลบิลไม่สำเร็จ: ' + (isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)); if (/ทำการ์ดไปแล้ว|VOID/.test(e.message)) loadPos(true); }
+  } catch(e){ alert('ดึงข้อมูลบิลไม่สำเร็จ: ' + (isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)); if (/ทำการ์ดไปแล้ว|ครบ|ไม่มีสินค้าที่ต้องทำ|VOID/.test(e.message)) loadPos(true); }
   btn.disabled = false; btn.textContent = old;
 }
 function setField(k, v){
@@ -840,8 +866,9 @@ function setField(k, v){
 }
 function applyLine(i){
   if (!POSLINK) return;
+  const l = POSLINK.units[Number(i)];
+  if (!l) return;
   POSLINK.sel = Number(i);
-  const l = POSLINK.lines[POSLINK.sel];
   LINE_FIELDS.forEach(k => setField(k, l.fields[k]));
   LS.set('pbdCardPos', POSLINK); saveDraft();
 }
@@ -850,11 +877,13 @@ function renderPosBanner(){
   if (!POSLINK){ b.classList.remove('on'); document.querySelectorAll('.fromPos').forEach(el => el.classList.remove('fromPos')); return; }
   const x = POSLINK.bill;
   $('#pbTitle').textContent = `ทำการ์ดจากบิล POS ${x.billId}`;
-  $('#pbInfo').innerHTML = `ขายวันที่ ${esc(fmtTime(x.date + ' ' + (x.time || '00:00')))} · ทีม ${esc(x.team)} · ยอดบิล ${money(x.total)} บาท${x.outstanding ? ' · ค้างชำระ ' + money(x.outstanding) + ' บาท' : ''}<br>ช่องสีเหลืองมาจาก POS (แก้ไขได้) · ยังต้องกรอก: เลขบัตรประชาชน, เลขไอดีกล้อง, ลักษณะบ้าน, แผนที่ และแนบรูป`;
-  const multi = POSLINK.lines.length > 1;
+  const us = POSLINK.units, n = us.length, done = us.filter(u => u.account).length;
+  const cardNo = n > 1 ? ` · การ์ดใบที่ ${done + 1} จาก ${n} ใบ (1 ใบต่อสินค้า 1 ชิ้น)` : '';
+  $('#pbInfo').innerHTML = `ขายวันที่ ${esc(fmtTime(x.date + ' ' + (x.time || '00:00')))} · ทีม ${esc(x.team)} · ยอดบิล ${money(x.total)} บาท${x.outstanding ? ' · ค้างชำระ ' + money(x.outstanding) + ' บาท' : ''}${cardNo}<br>ช่องสีเหลืองมาจาก POS (แก้ไขได้) · ยังต้องกรอก: เลขบัตรประชาชน, เลขไอดีกล้อง${n > 1 ? 'ของชิ้นนี้' : ''}, ลักษณะบ้าน, แผนที่ และแนบรูป`;
+  const multi = n > 1;
   $('#pbLineWrap').style.display = multi ? 'block' : 'none';
   if (multi){
-    $('#pbLine').innerHTML = POSLINK.lines.map((l, i) => `<option value="${i}">${esc(l.itemName)}${l.qty > 1 ? ' ×' + l.qty : ''} — ${esc(l.type)} ${money(l.full)}</option>`).join('');
+    $('#pbLine').innerHTML = us.map((l, i) => `<option value="${i}"${l.account ? ' disabled' : ''}>${esc(l.itemName)}${l.of > 1 ? ` (ตัวที่ ${l.no}/${l.of})` : (l.qty > 1 ? ' ×' + l.qty : '')} — ${esc(l.type)} ${money(l.full)}${l.account ? ' · ทำแล้ว ' + esc(l.account) : ''}</option>`).join('');
     $('#pbLine').value = POSLINK.sel;
   }
   b.classList.add('on');
