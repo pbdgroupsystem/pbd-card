@@ -3,15 +3,14 @@
  * ---------------------------------------------------------------
  * อ่านอย่างเดียว (ไม่เขียน/แก้ชีตต้นทาง):
  *   - PBD STOCK data : POS_Bills, POS_BillLines, POS_Customers, POS_PricePlans, InventoryItems
- *   - LINE-Log       : PBD Users (หาหัวหน้าทีม / ผู้จัดการสาขา ตามทีมของบิล)
- *   - PBD Wallet     : Employees (ชื่อจริงจากรหัสพนักงาน)
+ *   - LINE-Log       : PBD Users (หาหัวหน้าทีม / ผู้จัดการสาขา ตามทีมของบิล
+ *                      ชื่อจริงจากคอลัมน์ "ชื่อพนักงาน (yunatt)" ในแถวเดียวกัน)
  * บิลที่ทำการ์ดแล้ว ดูจากคอลัมน์ "Bill ID" ในชีต Cards ของระบบการ์ด
  */
 
 const POS = {
   STOCK_SHEET_ID: '1bWmnQD78KJXUSnHu__nfPqdflaVhmJHj7s7LKUKEUCM',   // PBD STOCK data
   USERS_SHEET_ID: '1mwpfhpViX1u4byMsEcn8atIfeMGXfgZhIMHerRhCBZw',   // LINE-Log บันทึกทุกข้อความ (แท็บ PBD Users)
-  EMP_SHEET_ID:   '1chyjRDMqxPel_xEwrP89IlJlaXBvrAlGlc1j-aeG4U0',   // PBD Wallet (แท็บ Employees)
   SINCE: '2026-12-01',            // แสดงเฉพาะบิลตั้งแต่วันนี้ (วันเริ่มใช้ POS)
   BRANCH_MAP: { HH: 'NT' },       // รหัสสาขาใน POS → รหัสสาขาของระบบการ์ด
   INACTIVE: /พ้นสภาพ|ลาออก|ระงับ|ปิด|inactive/i,
@@ -164,16 +163,27 @@ function lineToFields_(l, plans, items) {
   };
 }
 
-/** หัวหน้าทีมของทีมนี้ และผู้จัดการสาขา จาก PBD Users → ชื่อจริงจาก Wallet Employees */
+/**
+ * ชื่อจริงจากคอลัมน์ "ชื่อพนักงาน (yunatt)" ของ PBD Users
+ * รูปแบบในชีต: "กฤษดา ศรีวิลัย - โน๊ต · NT" → "กฤษดา ศรีวิลัย"
+ * แถวที่ขึ้นต้นด้วย ⚠ หรือ — (ยังไม่มีรหัส / พ้นสภาพ / ไม่อยู่ในระบบสแกนหน้า) ถือว่าไม่มีชื่อจริง
+ */
+function realName_(v) {
+  let s = clean_(v);
+  if (!s || /^[⚠—]/.test(s)) return '';
+  s = s.split(' · ')[0].trim();                 // ตัด " · สาขา"
+  const i = s.lastIndexOf('-');
+  if (i > 0) s = s.slice(0, i).trim();          // ตัด "-ชื่อเล่น"
+  return s.replace(/^(นาย|นางสาว|นาง|น\.ส\.)\s*/, '');
+}
+
+/** หัวหน้าทีมของทีมนี้ และผู้จัดการสาขา จาก PBD Users → ชื่อจริงจากคอลัมน์ "ชื่อพนักงาน (yunatt)" */
 function teamStaff_(team, branch) {
   const out = { sup: '', bm: '' };
   try {
     const users = posTable_(POS.USERS_SHEET_ID, 'PBD Users').filter(u => !POS.INACTIVE.test(u['สถานะ'] || ''));
-    const names = {};
-    try {
-      posTable_(POS.EMP_SHEET_ID, 'Employees').forEach(e => { if (e['รหัสพนักงาน']) names[String(e['รหัสพนักงาน']).trim()] = clean_(e['ชื่อ']); });
-    } catch (e) { /* ไม่มีสิทธิ์อ่าน Wallet → ใช้ชื่อเล่น */ }
-    const nameOf = u => names[String(u['รหัสพนักงาน'] || '').trim()] || clean_(u['ชื่อเล่น']) || clean_(u['LINE Name']);
+    // ไม่มีชื่อจริงใน yunatt → ใช้ชื่อเล่น แล้วค่อยชื่อ LINE (แอดมินแก้ในฟอร์มได้)
+    const nameOf = u => realName_(u['ชื่อพนักงาน (yunatt)']) || clean_(u['ชื่อเล่น']) || clean_(u['LINE Name']);
     const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const t = clean_(team).toUpperCase(), b = clean_(branch).toUpperCase();
     const reSup = new RegExp('หัวหน้าทีม\\s*' + esc(t) + '(?![\\w.])', 'i');
