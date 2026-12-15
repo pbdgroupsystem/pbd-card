@@ -71,15 +71,32 @@ function needsCard_(l, items) {
 }
 
 /**
- * แตกบิลเป็นชิ้นที่ต้องทำการ์ด: Qty 2 ในรายการเดียว = 2 ชิ้น
+ * จำนวนการ์ดของรายการนี้ = จำนวน "ชิ้นที่ขาย" (ตัวเดี่ยว หรือ ชุด)
+ *   ซื้อกล้อง 4 ตัว (แผนชิ้นต่อชุด 1, Qty 4)           → 4 การ์ด
+ *   ซื้อกล้องชุด 4 ตัว (แผนชิ้นต่อชุด 4, Qty 1)         → 1 การ์ด
+ *   ชุด 4 ตัว 2 ชุด (Qty 2, ชิ้น (สต็อก) 8)              → 2 การ์ด
+ *   กันพลาด: ถ้าบันทึกชุดเป็น Qty = จำนวนตัว (Qty 4 = ชิ้น (สต็อก) 4) → นับเป็นชุด
+ */
+function setsOf_(l, plansById) {
+  const plan = (plansById || {})[l['Plan ID']] || {};
+  const size = Math.max(1, Math.round(posNum_(plan['ชิ้นต่อชุด']) || 1));
+  let sets = Math.max(1, Math.round(posNum_(l['Qty']) || 1));
+  const stock = posNum_(l['ชิ้น (สต็อก)']);
+  if (size > 1 && sets >= size && stock === sets && sets % size === 0) sets = sets / size;
+  return { sets: sets, size: size };
+}
+function plansById_(plans) { const m = {}; (plans || []).forEach(p => m[p['Plan ID']] = p); return m; }
+
+/**
+ * แตกบิลเป็นชิ้นที่ต้องทำการ์ด: Qty 2 ในรายการเดียว = 2 ชิ้น · ชุด 4 ตัว = 1 ชิ้น
  * key = "L<Line>-<ชิ้นที่>"  ·  no/of = ตัวที่เท่าไรของสินค้ารุ่นเดียวกันในบิล
  * การ์ดเก่า (ก่อนมีคอลัมน์ POS ชิ้น) นับให้ชิ้นที่รุ่นตรงกัน หรือชิ้นราคาสูงสุดที่ยังว่าง
  */
-function unitsOf_(billLines, items, cards) {
+function unitsOf_(billLines, items, cards, plansById) {
   const units = [];
   billLines.forEach(l => {
     if (!needsCard_(l, items)) return;
-    const q = Math.max(1, Math.round(posNum_(l['Qty']) || 1));
+    const q = setsOf_(l, plansById).sets;
     for (let k = 1; k <= q; k++) units.push({ key: 'L' + clean_(l['Line']) + '-' + k, l: l, account: '' });
   });
   const cnt = {}, seen = {};
@@ -109,7 +126,7 @@ function claimPosUnit_(billId, unitKey, model) {
   if (!lines.length) throw new Error('ไม่พบรายการสินค้าของบิล POS ' + billId);
   const items = {};
   posTable_(POS.STOCK_SHEET_ID, 'InventoryItems').forEach(i => items[i['Item ID']] = i);
-  const units = unitsOf_(lines, items, cardsByBill_()[billId]);
+  const units = unitsOf_(lines, items, cardsByBill_()[billId], plansById_(posTable_(POS.STOCK_SHEET_ID, 'POS_PricePlans')));
   if (!units.length) throw new Error('บิล POS ' + billId + ' ไม่มีสินค้าที่ต้องทำการ์ด');
   if (unitKey) {
     const u = units.filter(x => x.key === unitKey)[0];
@@ -131,6 +148,7 @@ function posPending_(allowed, branch) {
   const done = cardsByBill_();
   const items = {};
   posTable_(POS.STOCK_SHEET_ID, 'InventoryItems').forEach(i => items[i['Item ID']] = i);
+  const pById = plansById_(posTable_(POS.STOCK_SHEET_ID, 'POS_PricePlans'));
   const custs = {};
   posTable_(POS.STOCK_SHEET_ID, 'POS_Customers').forEach(c => custs[c['Customer ID']] = c);
 
@@ -150,7 +168,7 @@ function posPending_(allowed, branch) {
         linesBy[x['Bill ID']] &&
         posDate_(x['Date']) >= POS.SINCE &&
         allowed.indexOf(br) > -1 && (!b || br === b))) return false;
-      const units = unitsBy[x['Bill ID']] = unitsOf_(linesBy[x['Bill ID']], items, done[x['Bill ID']]);
+      const units = unitsBy[x['Bill ID']] = unitsOf_(linesBy[x['Bill ID']], items, done[x['Bill ID']], pById);
       return units.some(u => !u.account);              // ยังมีชิ้นที่ยังไม่ได้ทำการ์ด
     })
     .map(x => {
@@ -185,7 +203,7 @@ function posBill_(allowed, billId) {
 
   const raw = posTable_(POS.STOCK_SHEET_ID, 'POS_BillLines').filter(l => l['Bill ID'] === billId && !clean_(l['Ref Bill']));
   if (!raw.length) throw new Error('บิลนี้ไม่มีรายการสินค้า');
-  const units = unitsOf_(raw, items, cardsByBill_()[billId]).map(u =>
+  const units = unitsOf_(raw, items, cardsByBill_()[billId], plansById_(plans)).map(u =>
     Object.assign(unitToFields_(u.l, plans, items), { key: u.key, no: u.no, of: u.of, account: u.account }));
   if (!units.length) throw new Error('บิลนี้ไม่มีสินค้าที่ต้องทำการ์ด (มีแต่อุปกรณ์เสริม / ค่าบริการ / ของแถม)');
   if (units.every(u => u.account)) throw new Error('บิลนี้ทำการ์ดครบทุกชิ้นแล้ว (เลขที่บัญชี ' + units.map(u => u.account).join(', ') + ')');
@@ -222,7 +240,8 @@ function unitToFields_(l, plans, items) {
   const type = clean_(l['ประเภทขาย'] || plan['ประเภท']);
   const isHp = type.indexOf('ผ่อน') > -1;
   const cashPlan = plans.filter(p => p['Item ID'] === l['Item ID'] && p['ประเภท'] === 'สด' && p['ใช้งาน'] !== 'N')[0];
-  const qty = Math.max(1, Math.round(posNum_(l['Qty']) || 1));
+  const so = setsOf_(l, plansById_(plans));
+  const qty = so.sets;                                   // จำนวนการ์ดของรายการนี้ (ตัว หรือ ชุด)
   const full = posNum_(l['ราคาเต็ม']) || posNum_(plan['ราคารวม']) || posNum_(l['Line Total']) / qty;   // ราคาเต็มใน POS เป็นราคาต่อชิ้น
   // สำรอง: อ่านจากชื่อแผน "ผ่อน 850 x 6 งวด · ดาวน์ 800 (รวม 5,900)" หรือ "ผ่อน ฿1,300 × 2 งวด · ดาวน์ ฿1,300"
   const pm = String(l['Plan'] || '').replace(/,/g, '').match(/ผ่อน\s*฿?\s*(\d+)\s*[x×]\s*(\d+).*?ดาวน์\s*฿?\s*(\d+)/);
@@ -234,7 +253,7 @@ function unitToFields_(l, plans, items) {
     full: full, paidToday: paidToday, outstanding: posNum_(l['ค้างชำระ']),
     fields: {
       product: clean_(item['Item Category'] || item['Item Type']),
-      model: clean_(l['Item Name']),
+      model: clean_(l['Item Name']) + (so.size > 1 && !/ชุด/.test(l['Item Name']) ? ' (ชุด ' + so.size + ' ตัว)' : ''),
       point: qty > 1 && pt ? String(Math.round(pt / qty * 100) / 100) : clean_(l['พ้อย']),
       cashPrice: isHp ? (cashPlan ? String(posNum_(cashPlan['ราคารวม'])) : '') : String(full),
       hpPrice: isHp ? String(full) : '',
