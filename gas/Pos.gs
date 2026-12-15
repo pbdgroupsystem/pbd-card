@@ -233,6 +233,29 @@ function posBill_(allowed, billId) {
   };
 }
 
+/**
+ * รุ่นสินค้าจากชื่อในบิล (ใส่ช่อง "สินค้า" ของการ์ด)
+ *   "กล้อง PBD9888LB Alexander Silver 2 เลนส์" → "PBD9888LB"
+ *   "ไฟโซลาร์เซลล์ PBD Nova X7" → "PBD Nova X7" · "เครื่องปั่น 9353" → "9353"
+ *   ชื่อที่ไม่มีรุ่นเป็นภาษาอังกฤษ/ตัวเลข → ใช้ชื่อเต็ม
+ */
+function modelCode_(name, itemId) {
+  const s = clean_(name).replace(/\(.*?\)/g, ' ').replace(/ชุด\s*\d*\s*ตัว?/g, ' ').replace(/\s+/g, ' ').trim();
+  let m = s.match(/PBD\s*-?\s*(\d[\w-]*)/i);                          // PBD9888LB, PBD 9888, PBD 7799xs
+  if (m) return 'PBD' + m[1];
+  m = s.match(/PBD(?:\s+[A-Za-z0-9][\w+.-]*)+/i);                       // PBD Nova X7, PBD ECO PRO
+  if (m) return m[0].trim();
+  m = s.match(/[A-Za-z0-9][A-Za-z0-9 .+-]*[A-Za-z0-9]|[A-Za-z0-9]/);    // 9353, Mix
+  if (m) return m[0].trim();
+  return clean_(name) || clean_(itemId);
+}
+/** ขายเป็นชุด → ต่อท้าย " (ชุด N ตัว)" ให้ช่องสินค้ายังรู้ว่าเป็นชุด */
+function setLabel_(name, size) {
+  if (size > 1) return ' (ชุด ' + size + ' ตัว)';
+  const m = clean_(name).match(/ชุด\s*\d+\s*ตัว/);
+  return m ? ' (' + m[0] + ')' : (/ชุด/.test(clean_(name)) ? ' (ชุด)' : '');
+}
+
 /** ข้อมูลสินค้าและการเงินของ "สินค้า 1 ชิ้น" จากรายการในบิล (Qty > 1 → หารเป็นต่อชิ้น) */
 function unitToFields_(l, plans, items) {
   const plan = plans.filter(p => p['Plan ID'] === l['Plan ID'])[0] || {};
@@ -252,7 +275,7 @@ function unitToFields_(l, plans, items) {
     line: l['Line'], itemId: l['Item ID'], itemName: l['Item Name'], qty: 1, plan: l['Plan'], option: l['ตัวเลือก'], type: type,
     full: full, paidToday: paidToday, outstanding: posNum_(l['ค้างชำระ']),
     fields: {
-      product: clean_(item['Item Category'] || item['Item Type']),
+      product: modelCode_(l['Item Name'], l['Item ID']) + setLabel_(l['Item Name'], so.size),
       model: clean_(l['Item Name']) + (so.size > 1 && !/ชุด/.test(l['Item Name']) ? ' (ชุด ' + so.size + ' ตัว)' : ''),
       point: qty > 1 && pt ? String(Math.round(pt / qty * 100) / 100) : clean_(l['พ้อย']),
       cashPrice: isHp ? (cashPlan ? String(posNum_(cashPlan['ราคารวม'])) : '') : String(full),
