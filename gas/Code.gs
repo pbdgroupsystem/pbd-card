@@ -93,6 +93,7 @@ function api(req) {
     if (action === 'posPending') return { ok: true, rows: posPending_(allowed, req.branch) };   // Pos.gs
     if (action === 'posBill') return posBill_(allowed, req.billId);                              // Pos.gs
     if (action === 'retry') return retryJob_(allowed, req.account);
+    if (action === 'mapPos') return mapPos_(req.url);                                            // อ่านพิกัดหมุดจากลิงก์ Google Maps
 
     const branch = branchOf_(req, allowed);
     if (action === 'series') return { ok: true, series: publicSeries_(getActiveSeries_(branch)) };
@@ -434,6 +435,74 @@ function retryJob_(allowed, account) {
   }
   throw new Error('ไม่พบงานสร้างการ์ดของเลขที่บัญชี ' + r.account);
 }
+
+
+/* ================= แผนที่: อ่านพิกัดจากลิงก์ Google Maps (รวมลิงก์สั้น maps.app.goo.gl) ================= */
+function mapPos_(url) {
+  let u = mapLink_(url);
+  if (!/^https?:\/\//i.test(u)) return { ok: true, ll: mapLatLng_(u), url: u };
+  let ll = mapLatLng_(u);
+  for (let hop = 0; !ll && hop < 6; hop++) {
+    const host = (u.match(/^https?:\/\/([^\/?#:]+)/i) || [])[1] || '';
+    if (!/(^|\.)(goo\.gl|g\.co|google\.[a-z]{2,3}(\.[a-z]{2})?)$/i.test(host)) throw new Error('ลิงก์นี้ไม่ใช่ลิงก์ Google Maps');
+    if (/^consent\./i.test(host)) {   // หน้ายินยอมคุกกี้ → ไปลิงก์จริงใน continue=
+      const c = u.match(/[?&]continue=([^&]+)/);
+      if (!c) break;
+      u = decodeURIComponent(c[1]); ll = mapLatLng_(u); continue;
+    }
+    const r = UrlFetchApp.fetch(u, { followRedirects: false, muteHttpExceptions: true, headers: { 'Accept-Language': 'th,en;q=0.8' } });
+    const code = r.getResponseCode(), h = r.getAllHeaders();
+    let loc = h.Location || h.location;
+    if (Array.isArray(loc)) loc = loc[0];
+    if (code >= 300 && code < 400 && loc) {
+      loc = String(loc);
+      if (loc.charAt(0) === '/') loc = (u.match(/^https?:\/\/[^\/]+/i) || [''])[0] + loc;
+      u = loc; ll = mapLatLng_(u); continue;
+    }
+    if (code === 200) {   // หน้าสถานที่: หมุดอยู่ในรูปแผนที่ย่อ (markers= / center=)
+      const html = r.getContentText();
+      const m = html.match(/markers=(-?\d{1,3}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i) || html.match(/center=(-?\d{1,3}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i);
+      ll = m ? mapLatLng_(m[1] + ',' + m[2]) : mapLatLng_(html.slice(0, 20000).match(/https:\/\/www\.google\.[a-z.]+\/maps\/[^"'\s<>\\]+/) || '');
+    }
+    break;
+  }
+  return { ok: true, ll: ll, url: u };
+}
+
+/** อ่านพิกัดหมุด "lat,lng" จากลิงก์/ข้อความ Google Maps — ตรงกับ mapLatLng ใน index.html */
+function mapLatLng_(text) {
+  let s = String(text == null ? '' : text);
+  try { s = decodeURIComponent(s.replace(/\+/g, ' ')); } catch (e) { s = s.replace(/\+/g, ' ').replace(/%2C/gi, ','); }
+  const N = '(-?\\d{1,3}\\.\\d+)';
+  const fix = (a, b) => { const la = Number(a), ln = Number(b);
+    return isFinite(la) && isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180 && (la || ln) ? la + ',' + ln : null; };
+  let m, r;
+  const last = re => { let x, y = null; re.lastIndex = 0; while ((x = re.exec(s))) y = x; return y; };
+  // 1) หมุดของสถานที่ (!3d…!4d…) — ตัวสุดท้ายคือปลายทาง
+  m = last(new RegExp('!3d' + N + '!4d' + N, 'g'));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 2) องศา ลิปดา ฟิลิปดา เช่น 7°59'12.3"N 99°23'01.0"E
+  m = s.match(/(\d{1,2})°\s*(\d{1,2})['′]\s*([\d.]+)["″]\s*([NS])[\s,]*(\d{1,3})°\s*(\d{1,2})['′]\s*([\d.]+)["″]\s*([EW])/i);
+  if (m) { const d = (a, b, c, h) => (Number(a) + Number(b) / 60 + Number(c) / 3600) * (/[SW]/i.test(h) ? -1 : 1);
+    if ((r = fix(d(m[1], m[2], m[3], m[4]).toFixed(6), d(m[5], m[6], m[7], m[8]).toFixed(6)))) return r; }
+  // 3) พารามิเตอร์ q= / query= / ll= / daddr= / destination= / center= …
+  m = s.match(new RegExp('[?&;](?:q|query|ll|sll|daddr|destination|center|markers|cbll)=\\s*(?:loc:)?\\s*' + N + '(?:\\s*,\\s*|\\s+)' + N));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 4) /maps/search/lat,lng หรือ /maps/place/lat,lng (หมุดที่ปักเอง)
+  m = s.match(new RegExp('/maps/(?:search|place)/\\s*' + N + '\\s*,\\s*' + N));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 4.1) ปลายทางของลิงก์เส้นทาง (!2m2!1d<lng>!2d<lat>)
+  m = last(new RegExp('!2m2!1d' + N + '!2d' + N, 'g'));
+  if (m && (r = fix(m[2], m[1]))) return r;
+  // 5) @lat,lng = กลางจอแผนที่ (ใช้เมื่อไม่มีหมุดอื่น)
+  m = s.match(new RegExp('@' + N + ',' + N));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 6) พิมพ์พิกัดตรงๆ "lat, lng"
+  m = s.match(new RegExp('^\\s*' + N + '\\s*,\\s*' + N + '\\s*$'));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  return null;
+}
+function mapLink_(text) { const t = String(text == null ? '' : text).trim(); const m = t.match(/https?:\/\/[^\s"'<>]+/); return m ? m[0] : t; }
 
 function qrDataUrl_(text) {
   try {

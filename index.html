@@ -213,6 +213,7 @@
             <div class="row"><input name="mapUrl" id="mapUrl" placeholder="วางลิงก์ Google Maps">
               <button type="button" class="btn2" id="mapBtn">แสดงแผนที่</button></div>
             <iframe id="map" loading="lazy"></iframe>
+            <div class="hint" id="mapLL"></div>
             <div class="hint">QR Code แผนที่สร้างจากลิงก์นี้อัตโนมัติ</div></div>
         </div>
       </section>
@@ -491,21 +492,68 @@ function qrData(text){
   return c ? c.toDataURL('image/png') : null;
 }
 function makeQrCustomer(){ const v = form.account.value.trim(); setImg('qrCustomer', v ? qrData(v) : null); }
-function makeQrMap(){ if (manual.qrMap) return; const v = form.mapUrl.value.trim(); setImg('qrMap', v ? qrData(v) : null); }
+function makeQrMap(){ if (manual.qrMap) return; const v = mapLink(form.mapUrl.value); setImg('qrMap', v ? qrData(v) : null); }
 form.mapUrl.addEventListener('input', debounce(makeQrMap, 400));
 
 /* ================= แผนที่ / ที่อยู่ ================= */
-function latLng(u){
-  const m = u.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || u.match(/[?&](?:q|query|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/) || u.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || u.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
-  return m ? m[1] + ',' + m[2] : null;
+/* อ่านพิกัดหมุด "lat,lng" จากลิงก์ Google Maps — หมุดของสถานที่ (!3d!4d) ก่อน แล้วค่อยกลางจอ (@) — ตรงกับ mapLatLng_ ใน Code.gs */
+function mapLatLng(text){
+  let s = String(text == null ? '' : text);
+  try { s = decodeURIComponent(s.replace(/\+/g, ' ')); } catch (e) { s = s.replace(/\+/g, ' ').replace(/%2C/gi, ','); }
+  const N = '(-?\\d{1,3}\\.\\d+)';
+  const fix = (a, b) => { const la = Number(a), ln = Number(b);
+    return isFinite(la) && isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180 && (la || ln) ? la + ',' + ln : null; };
+  let m, r;
+  const last = re => { let x, y = null; re.lastIndex = 0; while ((x = re.exec(s))) y = x; return y; };
+  // 1) หมุดของสถานที่ (!3d…!4d…) — ตัวสุดท้ายคือปลายทาง
+  m = last(new RegExp('!3d' + N + '!4d' + N, 'g'));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 2) องศา ลิปดา ฟิลิปดา เช่น 7°59'12.3"N 99°23'01.0"E
+  m = s.match(/(\d{1,2})°\s*(\d{1,2})['′]\s*([\d.]+)["″]\s*([NS])[\s,]*(\d{1,3})°\s*(\d{1,2})['′]\s*([\d.]+)["″]\s*([EW])/i);
+  if (m) { const d = (a, b, c, h) => (Number(a) + Number(b) / 60 + Number(c) / 3600) * (/[SW]/i.test(h) ? -1 : 1);
+    if ((r = fix(d(m[1], m[2], m[3], m[4]).toFixed(6), d(m[5], m[6], m[7], m[8]).toFixed(6)))) return r; }
+  // 3) พารามิเตอร์ q= / query= / ll= / daddr= / destination= / center= …
+  m = s.match(new RegExp('[?&;](?:q|query|ll|sll|daddr|destination|center|markers|cbll)=\\s*(?:loc:)?\\s*' + N + '(?:\\s*,\\s*|\\s+)' + N));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 4) /maps/search/lat,lng หรือ /maps/place/lat,lng (หมุดที่ปักเอง)
+  m = s.match(new RegExp('/maps/(?:search|place)/\\s*' + N + '\\s*,\\s*' + N));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 4.1) ปลายทางของลิงก์เส้นทาง (!2m2!1d<lng>!2d<lat>)
+  m = last(new RegExp('!2m2!1d' + N + '!2d' + N, 'g'));
+  if (m && (r = fix(m[2], m[1]))) return r;
+  // 5) @lat,lng = กลางจอแผนที่ (ใช้เมื่อไม่มีหมุดอื่น)
+  m = s.match(new RegExp('@' + N + ',' + N));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  // 6) พิมพ์พิกัดตรงๆ "lat, lng"
+  m = s.match(new RegExp('^\\s*' + N + '\\s*,\\s*' + N + '\\s*$'));
+  if (m && (r = fix(m[1], m[2]))) return r;
+  return null;
 }
-$('#mapBtn').onclick = () => {
-  const u = form.mapUrl.value.trim(); if (!u) return;
-  const ll = latLng(u), fr = $('#map');
-  if (ll){ fr.src = `https://maps.google.com/maps?q=${ll}&z=16&output=embed`; fr.style.display = 'block'; }
-  else { fr.style.display = 'none'; window.open(u, '_blank'); }
-  makeQrMap();
-};
+function mapLink(text){ const t = String(text == null ? '' : text).trim(); const m = t.match(/https?:\/\/[^\s"'<>]+/); return m ? m[0] : t; }
+let mapSeq = 0;
+async function showMap(openIfNone){
+  const u = mapLink(form.mapUrl.value), fr = $('#map'), info = $('#mapLL'), seq = ++mapSeq;
+  if (!u){ fr.style.display = 'none'; info.textContent = ''; return; }
+  let ll = mapLatLng(u);
+  if (!ll && /^https?:\/\//i.test(u)){            // ลิงก์สั้น maps.app.goo.gl ฯลฯ → ให้เซิร์ฟเวอร์เปิดหาพิกัดจริง
+    info.textContent = 'กำลังอ่านพิกัดจากลิงก์…';
+    try { const r = await api({action:'mapPos', url:u}); if (r && r.ok) ll = r.ll; } catch (e) {}
+    if (seq !== mapSeq) return;
+  }
+  if (ll){
+    fr.src = `https://maps.google.com/maps?q=${ll}&z=17&hl=th&output=embed`; fr.style.display = 'block';
+    info.innerHTML = `พิกัดหมุด ${esc(ll)}`;
+  } else {
+    fr.style.display = 'none'; info.textContent = '';
+    if (openIfNone) toast(`อ่านพิกัดจากลิงก์นี้ไม่ได้ <a href="${esc(u)}" target="_blank" rel="noopener">เปิดลิงก์ดู</a>`, 'err');
+  }
+}
+$('#mapBtn').onclick = () => { makeQrMap(); showMap(true); };
+form.mapUrl.addEventListener('change', () => {
+  const u = mapLink(form.mapUrl.value);
+  if (u !== form.mapUrl.value){ form.mapUrl.value = u; saveDraft(); }   // ตัดชื่อสถานที่ที่ติดมากับลิงก์ออก เหลือแต่ลิงก์
+  makeQrMap(); showMap(false);
+});
 const syncSame = () => $('#curWrap').style.display = $('#same').checked ? 'none' : 'block';
 $('#same').addEventListener('change', syncSame);
 
@@ -552,7 +600,7 @@ function resetForm(keepStaff){
   form.reset();
   if (keepStaff) Object.keys(keep).forEach(k => { form.elements[k].value = keep[k]; });
   SLOTS.forEach(s => setImg(s.key, null, false));
-  $('#map').style.display = 'none'; syncSame(); renderSeries(SERIES);
+  $('#map').style.display = 'none'; $('#mapLL').textContent = ''; syncSame(); renderSeries(SERIES);
   POSLINK = null; LS.del('pbdCardPos'); renderPosBanner();
   LS.del(DRAFT); saveDraft();
 }
@@ -933,7 +981,7 @@ function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&
 function debounce(fn, ms){ let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 function boot(){
-  fillBranches(); loadDraft(); syncSame(); loadSeries(); makeQrMap(); refreshQ(); setNet();
+  fillBranches(); loadDraft(); syncSame(); loadSeries(); makeQrMap(); showMap(false); refreshQ(); setNet();
   if (POSLINK){ renderPosBanner(); POS_FIELDS.concat(LINE_FIELDS).forEach(k => { const el = form.elements[k]; if (el && el.value) el.classList.add('fromPos'); }); }
   if (navigator.onLine) loadPos(true);
 }

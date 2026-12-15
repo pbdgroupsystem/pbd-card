@@ -1,6 +1,6 @@
 /* PBD Customer Card — Service Worker
  * เปลี่ยน VERSION ทุกครั้งที่อัปโหลดไฟล์ใหม่ขึ้น GitHub เพื่อให้เครื่องผู้ใช้อัปเดต */
-const VERSION = 'pbd-card-v5';
+const VERSION = 'pbd-card-v6';
 const SHELL = [
   './',
   './index.html',
