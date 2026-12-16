@@ -480,9 +480,63 @@ function mapInfo_(url, ll, near) {
   if (near === false || !pin) return out;
   const named = mapPlaceName_(p.url) || mapPlaceName_(url);
   const g = nearPlace_(pin);
-  const spot = named || g.spot;
+  let spot = named || g.spot;
+  if (!spot) {                                   // ไม่มีสถานที่ตรงหมุด → หาสถานที่ที่มีชื่อใกล้ที่สุดในรัศมี 3 กม.
+    const o = osmNear_(pin, NEAR_RADIUS_M);
+    if (o) spot = o.name + ' ห่าง ' + (o.km < 1 ? Math.max(10, Math.round(o.km * 100) * 10) + ' ม.' : o.km.toFixed(1) + ' กม.');
+  }
+  spot = spot || g.weak;
   out.landmark = (spot && g.area ? spot + ' (' + g.area + ')' : spot || g.area).slice(0, 120);
   return out;
+}
+
+const NEAR_RADIUS_M = 3000;   // รัศมีหาสถานที่ใกล้เคียงจากหมุด (เมตร)
+const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+
+/** สถานที่ที่มีชื่อใกล้หมุดที่สุดในรัศมี (OpenStreetMap ฟรี ไม่ต้องใช้คีย์) → { name, km } หรือ null
+ *  ให้น้ำหนักจุดสังเกตที่คนรู้จัก (วัด โรงเรียน รพ.สต. ร้านสะดวกซื้อ ปั๊ม ตลาด) มากกว่าชื่อหมู่บ้าน/ร้านทั่วไป */
+function osmNear_(ll, radius) {
+  const a = String(ll).split(',').map(Number);
+  const cache = CacheService.getScriptCache(), ck = 'osm1:' + a[0].toFixed(4) + ',' + a[1].toFixed(4) + ':' + radius;
+  const hit = cache.get(ck);
+  if (hit) return JSON.parse(hit).name ? JSON.parse(hit) : null;
+  const q = '[out:json][timeout:15];nwr(around:' + radius + ',' + a[0] + ',' + a[1] + ')[name]' +
+            '[~"^(amenity|shop|place|tourism|leisure|historic|healthcare|railway|office)$"~"."];out center tags 400;';
+  let els = null;
+  for (let i = 0; i < OSM_URLS.length && !els; i++) {
+    try {
+      const r = UrlFetchApp.fetch(OSM_URLS[i], { method: 'post', payload: { data: q }, muteHttpExceptions: true });
+      if (r.getResponseCode() === 200) els = JSON.parse(r.getContentText()).elements || [];
+    } catch (e) {}
+  }
+  if (!els) return null;                         // เซิร์ฟเวอร์ไม่ตอบ → ไม่แคช จะลองใหม่ครั้งหน้า
+  const best = osmPick_(els, a[0], a[1]);
+  cache.put(ck, JSON.stringify(best || {}), 21600);
+  return best;
+}
+
+function osmPick_(els, lat, lng) {
+  const KEY = ['place_of_worship', 'school', 'college', 'university', 'kindergarten', 'hospital', 'clinic', 'doctors',
+    'police', 'townhall', 'marketplace', 'fuel', 'bank', 'post_office', 'community_centre', 'library', 'bus_station'];
+  const SKIP_PLACE = ['city', 'town', 'county', 'state', 'region', 'province', 'district', 'municipality', 'subdistrict', 'island', 'islet', 'farm', 'plot'];
+  const rad = x => x * Math.PI / 180;
+  let best = null;
+  els.forEach(e => {
+    const t = e.tags || {}, name = String(t['name:th'] || t.name || '').trim();
+    const la = e.lat != null ? e.lat : e.center && e.center.lat, ln = e.lon != null ? e.lon : e.center && e.center.lon;
+    if (!name || la == null || ln == null || /^\d+$/.test(name)) return;
+    if (t.place && SKIP_PLACE.indexOf(t.place) > -1) return;
+    let w = 1.3;                                                   // ร้าน/สถานที่ทั่วไป
+    if (KEY.indexOf(t.amenity) > -1 || /^(convenience|supermarket|mall|department_store)$/.test(t.shop || '') ||
+        t.tourism || t.historic || t.railway === 'station' || t.healthcare) w = 1;
+    else if (t.place) w = 1.6;                                     // หมู่บ้าน
+    else if (t.office) w = 1.8;
+    const d = 6371 * 2 * Math.asin(Math.sqrt(Math.pow(Math.sin(rad(la - lat) / 2), 2) +
+              Math.cos(rad(lat)) * Math.cos(rad(la)) * Math.pow(Math.sin(rad(ln - lng) / 2), 2)));
+    if (!best || d * w < best.score) best = { name: name.slice(0, 60), km: Math.round(d * 100) / 100, score: d * w };
+  });
+  if (best) delete best.score;
+  return best;
 }
 
 /** ชื่อสถานที่ที่ติดมากับลิงก์ เช่น /maps/place/ร้านป้าแดง/@… หรือ ?q=ร้านป้าแดง (ไม่เอาพิกัด/ที่อยู่ล้วน) */
@@ -499,10 +553,10 @@ function mapPlaceName_(url) {
 
 /** หาสถานที่ใกล้หมุดด้วย Maps service (reverse geocode ภาษาไทย) → { spot, area } (เก็บแคช 6 ชม.) */
 function nearPlace_(ll) {
-  const cache = CacheService.getScriptCache(), ck = 'near1:' + ll;
+  const cache = CacheService.getScriptCache(), ck = 'near2:' + ll;
   const hit = cache.get(ck);
   if (hit) return JSON.parse(hit);
-  const out = { spot: '', area: '' };
+  const out = { spot: '', weak: '', area: '' };
   let res;
   try {
     const a = ll.split(',').map(Number);
@@ -514,8 +568,8 @@ function nearPlace_(ll) {
   (res.results || []).forEach(r => (r.address_components || []).forEach(c => (c.types || []).forEach(t => {
     if (!(t in first) && named(c.long_name)) first[t] = String(c.long_name).trim();
   })));
-  out.spot = first.point_of_interest || first.establishment || first.premise || first.natural_feature ||
-             first.park || first.neighborhood || first.route || '';
+  out.spot = first.point_of_interest || first.establishment || first.premise || first.natural_feature || first.park || '';
+  out.weak = first.neighborhood || first.route || '';   // ใช้เมื่อหาสถานที่ในรัศมีไม่เจอ
   const cut = (s, re) => String(s || '').replace(re, '').trim();
   const prov = cut(first.administrative_area_level_1, /^(จังหวัด|จ\.)\s*/);
   const bkk = /กรุงเทพ/.test(prov);
@@ -525,13 +579,14 @@ function nearPlace_(ll) {
     ? [tam && 'แขวง' + tam, amp && 'เขต' + amp, 'กรุงเทพฯ']
     : [tam && tam !== amp && 'ต.' + tam, amp && 'อ.' + amp, prov && 'จ.' + prov]).filter(String).join(' ');
   if (out.spot === tam || out.spot === amp) out.spot = '';
+  if (out.weak === tam || out.weak === amp) out.weak = '';
   cache.put(ck, JSON.stringify(out), 21600);
   return out;
 }
 
 /** ทดสอบในเอดิเตอร์: วางลิงก์ Google Maps แล้วดูพิกัด + จุดสังเกตที่จะเติม */
 function testMapInfo(url) {
-  const r = mapInfo_(url || 'https://www.google.com/maps/place/9.1382,99.3215', null, true);
+  const r = mapInfo_(url || 'https://www.google.com/maps/place/9.0412,99.2833', null, true);
   Logger.log(JSON.stringify(r));
   return r;
 }
