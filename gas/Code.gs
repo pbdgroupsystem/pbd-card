@@ -94,6 +94,7 @@ function api(req) {
     if (action === 'posBill') return posBill_(allowed, req.billId);                              // Pos.gs
     if (action === 'retry') return retryJob_(allowed, req.account);
     if (action === 'mapPos') return mapPos_(req.url);                                            // อ่านพิกัดหมุดจากลิงก์ Google Maps
+    if (action === 'mapInfo') return mapInfo_(req.url, req.ll, req.near);                        // พิกัด + สถานที่ใกล้เคียงจากหมุด
 
     const branch = branchOf_(req, allowed);
     if (action === 'series') return { ok: true, series: publicSeries_(getActiveSeries_(branch)) };
@@ -467,6 +468,72 @@ function mapPos_(url) {
     break;
   }
   return { ok: true, ll: ll, url: u };
+}
+
+/** พิกัดหมุด + ข้อความ "สถานที่ใกล้เคียง (จุดสังเกต)" จากลิงก์ Google Maps
+ *  จุดสังเกต = ชื่อสถานที่ในลิงก์ (ถ้ามี) หรือสถานที่/ถนนใกล้หมุดจาก Maps service แล้วตามด้วย (ต. อ. จ.) */
+function mapInfo_(url, ll, near) {
+  let p;
+  try { p = mapPos_(url); } catch (e) { if (!mapLatLng_(ll)) throw e; p = { ok: true, ll: null, url: mapLink_(url) }; }
+  const pin = mapLatLng_(ll) || p.ll;
+  const out = { ok: true, ll: pin, url: p.url, landmark: '' };
+  if (near === false || !pin) return out;
+  const named = mapPlaceName_(p.url) || mapPlaceName_(url);
+  const g = nearPlace_(pin);
+  const spot = named || g.spot;
+  out.landmark = (spot && g.area ? spot + ' (' + g.area + ')' : spot || g.area).slice(0, 120);
+  return out;
+}
+
+/** ชื่อสถานที่ที่ติดมากับลิงก์ เช่น /maps/place/ร้านป้าแดง/@… หรือ ?q=ร้านป้าแดง (ไม่เอาพิกัด/ที่อยู่ล้วน) */
+function mapPlaceName_(url) {
+  const s = String(url || '');
+  const m = s.match(/\/maps\/place\/([^\/@?#]+)/) || s.match(/[?&](?:q|query)=([^&#]+)/);
+  if (!m) return '';
+  let n = m[1];
+  try { n = decodeURIComponent(n.replace(/\+/g, ' ')); } catch (e) { n = n.replace(/\+/g, ' '); }
+  n = n.replace(/\s+/g, ' ').trim();
+  if (!n || mapLatLng_(n) || /\d°|^[\d\s.,+-]+$|^[A-Z0-9]{4,}\+[A-Z0-9]{2,}/i.test(n)) return '';   // พิกัด / plus code
+  return n.split(',')[0].trim().slice(0, 80);   // "ชื่อ, ที่อยู่…" → เอาแต่ชื่อ
+}
+
+/** หาสถานที่ใกล้หมุดด้วย Maps service (reverse geocode ภาษาไทย) → { spot, area } (เก็บแคช 6 ชม.) */
+function nearPlace_(ll) {
+  const cache = CacheService.getScriptCache(), ck = 'near1:' + ll;
+  const hit = cache.get(ck);
+  if (hit) return JSON.parse(hit);
+  const out = { spot: '', area: '' };
+  let res;
+  try {
+    const a = ll.split(',').map(Number);
+    res = Maps.newGeocoder().setLanguage('th').setRegion('th').reverseGeocode(a[0], a[1]);
+  } catch (e) { return out; }
+  if (!res || res.status !== 'OK') return out;
+  const first = {};       // ชนิด → ชื่อ (ผลแรกที่ละเอียดที่สุดก่อน)
+  const named = n => n && /[A-Za-z\u0E01-\u0E2E]/.test(n) && !/unnamed|ไม่มีชื่อ|^\S{4,}\+\S{2,}/i.test(n);
+  (res.results || []).forEach(r => (r.address_components || []).forEach(c => (c.types || []).forEach(t => {
+    if (!(t in first) && named(c.long_name)) first[t] = String(c.long_name).trim();
+  })));
+  out.spot = first.point_of_interest || first.establishment || first.premise || first.natural_feature ||
+             first.park || first.neighborhood || first.route || '';
+  const cut = (s, re) => String(s || '').replace(re, '').trim();
+  const prov = cut(first.administrative_area_level_1, /^(จังหวัด|จ\.)\s*/);
+  const bkk = /กรุงเทพ/.test(prov);
+  const tam = cut(first.sublocality_level_2 || (/^เทศบาล/.test(first.locality || '') ? '' : first.locality), /^(ตำบล|ต\.|แขวง)\s*/);
+  const amp = cut(first.administrative_area_level_2 || first.sublocality_level_1, /^(อำเภอ|อ\.|เขต)\s*/);
+  out.area = (bkk
+    ? [tam && 'แขวง' + tam, amp && 'เขต' + amp, 'กรุงเทพฯ']
+    : [tam && tam !== amp && 'ต.' + tam, amp && 'อ.' + amp, prov && 'จ.' + prov]).filter(String).join(' ');
+  if (out.spot === tam || out.spot === amp) out.spot = '';
+  cache.put(ck, JSON.stringify(out), 21600);
+  return out;
+}
+
+/** ทดสอบในเอดิเตอร์: วางลิงก์ Google Maps แล้วดูพิกัด + จุดสังเกตที่จะเติม */
+function testMapInfo(url) {
+  const r = mapInfo_(url || 'https://www.google.com/maps/place/9.1382,99.3215', null, true);
+  Logger.log(JSON.stringify(r));
+  return r;
 }
 
 /** อ่านพิกัดหมุด "lat,lng" จากลิงก์/ข้อความ Google Maps — ตรงกับ mapLatLng ใน index.html */

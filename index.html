@@ -208,7 +208,7 @@
             </select></div>
           <div><label>โซน (ตำบล/อำเภอ)</label><input name="zone"></div>
           <div><label>ระยะทาง</label><input name="distance" placeholder="เช่น 12 กม."></div>
-          <div class="full"><label>สถานที่ใกล้เคียง (จุดสังเกต)</label><input name="landmark"></div>
+          <div class="full"><label>สถานที่ใกล้เคียง (จุดสังเกต)</label><input name="landmark" placeholder="เติมเองจากหมุดเมื่อวางลิงก์ Google Maps (แก้ได้)"><div class="hint" id="lmHint"></div></div>
           <div class="full"><label>URL Google Map</label>
             <div class="row"><input name="mapUrl" id="mapUrl" placeholder="วางลิงก์ Google Maps">
               <button type="button" class="btn2" id="mapBtn">แสดงแผนที่</button></div>
@@ -530,24 +530,36 @@ function mapLatLng(text){
   return null;
 }
 function mapLink(text){ const t = String(text == null ? '' : text).trim(); const m = t.match(/https?:\/\/[^\s"'<>]+/); return m ? m[0] : t; }
-let mapSeq = 0;
+let mapSeq = 0, autoLm = '';   // autoLm = ข้อความจุดสังเกตที่ระบบเติมให้ล่าสุด (ถ้าพนักงานแก้แล้วจะไม่เขียนทับ)
+const lmFree = () => { const v = form.landmark.value.trim(); return !v || (autoLm && v === autoLm); };
 async function showMap(openIfNone){
   const u = mapLink(form.mapUrl.value), fr = $('#map'), info = $('#mapLL'), seq = ++mapSeq;
   if (!u){ fr.style.display = 'none'; info.textContent = ''; return; }
-  let ll = mapLatLng(u);
-  if (!ll && /^https?:\/\//i.test(u)){            // ลิงก์สั้น maps.app.goo.gl ฯลฯ → ให้เซิร์ฟเวอร์เปิดหาพิกัดจริง
-    info.textContent = 'กำลังอ่านพิกัดจากลิงก์…';
-    try { const r = await api({action:'mapPos', url:u}); if (r && r.ok) ll = r.ll; } catch (e) {}
+  let ll = mapLatLng(u), lm = null;
+  const isUrl = /^https?:\/\//i.test(u), wantLm = lmFree();
+  const draw = () => {
+    if (ll){ fr.src = `https://maps.google.com/maps?q=${ll}&z=17&hl=th&output=embed`; fr.style.display = 'block'; info.innerHTML = `พิกัดหมุด ${esc(ll)}`; }
+    else { fr.style.display = 'none'; info.textContent = ''; }
+  };
+  if (ll) draw();
+  if ((isUrl || ll) && (!ll || wantLm)){      // ลิงก์สั้น maps.app.goo.gl → เซิร์ฟเวอร์เปิดหาพิกัด + หาสถานที่ใกล้หมุด
+    if (!ll) info.textContent = 'กำลังอ่านพิกัดจากลิงก์…';
+    if (wantLm) $('#lmHint').textContent = 'กำลังหาสถานที่ใกล้หมุด…';
+    let r = null;
+    try { r = await api({action:'mapInfo', url:u, ll, near: wantLm}); } catch (e) {}
     if (seq !== mapSeq) return;
+    if (r && r.ok){ ll = ll || r.ll; lm = r.landmark || ''; }
+    else if (!ll && isUrl){ try { const r2 = await api({action:'mapPos', url:u}); if (r2 && r2.ok) ll = r2.ll; } catch (e) {} if (seq !== mapSeq) return; }
+    $('#lmHint').textContent = '';
   }
-  if (ll){
-    fr.src = `https://maps.google.com/maps?q=${ll}&z=17&hl=th&output=embed`; fr.style.display = 'block';
-    info.innerHTML = `พิกัดหมุด ${esc(ll)}`;
-  } else {
-    fr.style.display = 'none'; info.textContent = '';
-    if (openIfNone) toast(`อ่านพิกัดจากลิงก์นี้ไม่ได้ <a href="${esc(u)}" target="_blank" rel="noopener">เปิดลิงก์ดู</a>`, 'err');
+  draw();
+  if (!ll && openIfNone) toast(`อ่านพิกัดจากลิงก์นี้ไม่ได้ <a href="${esc(u)}" target="_blank" rel="noopener">เปิดลิงก์ดู</a>`, 'err');
+  if (lm != null && lmFree()){                 // เติมเฉพาะช่องว่าง หรือช่องที่ระบบเติมไว้เอง
+    form.landmark.value = lm; autoLm = lm; saveDraft();
+    $('#lmHint').textContent = lm ? 'เติมจากหมุดแผนที่ แก้ได้' : '';
   }
 }
+form.landmark.addEventListener('input', () => { if (form.landmark.value.trim() !== autoLm) $('#lmHint').textContent = ''; });
 $('#mapBtn').onclick = () => { makeQrMap(); showMap(true); };
 form.mapUrl.addEventListener('change', () => {
   const u = mapLink(form.mapUrl.value);
@@ -600,7 +612,7 @@ function resetForm(keepStaff){
   form.reset();
   if (keepStaff) Object.keys(keep).forEach(k => { form.elements[k].value = keep[k]; });
   SLOTS.forEach(s => setImg(s.key, null, false));
-  $('#map').style.display = 'none'; $('#mapLL').textContent = ''; syncSame(); renderSeries(SERIES);
+  $('#map').style.display = 'none'; $('#mapLL').textContent = ''; $('#lmHint').textContent = ''; autoLm = ''; syncSame(); renderSeries(SERIES);
   POSLINK = null; LS.del('pbdCardPos'); renderPosBanner();
   LS.del(DRAFT); saveDraft();
 }
