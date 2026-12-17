@@ -322,9 +322,9 @@ function createCard(req, branch) {
   f.period = series.period;
 
   const custName = withKhun_(fullName);
-  const baseName = safeName_(acc + '_' + custName + digitsTail_(f.cameraId, 4));
-  const branchFolder = getOrCreateFolder_(getRootFolder_(), CFG.BRANCH_FOLDER_PREFIX + branch);
-  const folder = branchFolder.createFolder(baseName);
+  const baseName = safeName_(acc + '_' + custName);
+  const pf = periodFolders_(branch, series);
+  const folder = pf.customers.createFolder(baseName);
 
   // เก็บรูปลงโฟลเดอร์ทันที (QR ลูกค้าใช้ของแอปเฉพาะเมื่อสร้างจากเลขเดียวกัน)
   const imgs = req.images || {};
@@ -343,7 +343,8 @@ function createCard(req, branch) {
   logRow_(branch, acc, custName, f, res, req.sender, billId, clean_(req.posCustomerId), posUnit);
 
   // เพิ่มงานสร้างการ์ด
-  const job = { branch: branch, fields: f, fileIds: fileIds, baseName: baseName };
+  const job = { branch: branch, fields: f, fileIds: fileIds, baseName: baseName,
+                pdfFolderId: pf.pdf.getId(), slideFolderId: pf.slide.getId() };
   getJobsSheet_().appendRow([acc, branch, now_(), JOB_WAIT, 0, '', folder.getId(), clientId, '', JSON.stringify(job)]);
   kickJobs_();
 
@@ -452,12 +453,16 @@ function renderCard_(d, folderId, onCopy) {
     if (q) { const b = dataUrlToBlob_(q, '6_QRCustomer_' + custName); folder.createFile(b); blobs.qrCustomer = b; }
   }
 
+  // PDF / Slides เก็บรวมในโฟลเดอร์ของพีเรียด (งานเก่าที่ไม่มีค่านี้ → เก็บในโฟลเดอร์ลูกค้าเหมือนเดิม)
+  const pdfFolder = d.pdfFolderId ? DriveApp.getFolderById(d.pdfFolderId) : folder;
+  const slideFolder = d.slideFolderId ? DriveApp.getFolderById(d.slideFolderId) : folder;
+
   const baseName = d.baseName;
-  const ver = nextVersion_(folder, baseName);
+  const ver = nextVersion_(pdfFolder, baseName);
   const cardName = ver > 1 ? baseName + ' (แก้ไข' + ver + ')' : baseName;
   const tplId = CFG.TEMPLATE_ID[branch] || CFG.TEMPLATE_ID.DEFAULT;
   if (!tplId || /ใส่_ID/.test(tplId)) throw new Error('ยังไม่ได้ตั้งค่า TEMPLATE_ID ใน Code.gs');
-  const copy = DriveApp.getFileById(tplId).makeCopy(cardName, folder);
+  const copy = DriveApp.getFileById(tplId).makeCopy(cardName, slideFolder);
   onCopy(copy);
   const pres = SlidesApp.openById(copy.getId());
 
@@ -486,7 +491,7 @@ function renderCard_(d, folderId, onCopy) {
   });
   pres.saveAndClose();
 
-  const pdf = folder.createFile(copy.getAs(MimeType.PDF).setName(cardName + '.pdf'));
+  const pdf = pdfFolder.createFile(copy.getAs(MimeType.PDF).setName(cardName + '.pdf'));
   return { pdfUrl: pdf.getUrl(), slidesUrl: copy.getUrl(), name: cardName };
 }
 
@@ -786,6 +791,16 @@ function zipFolder_(allowed, account) {
     if (size > CFG.MAX_ZIP_MB * 1024 * 1024) throw new Error('โฟลเดอร์ใหญ่เกิน ' + CFG.MAX_ZIP_MB + ' MB กรุณาดาวน์โหลดจาก Google Drive');
     blobs.push(file.getBlob().setName(file.getName()));
   }
+  // การ์ดใหม่เก็บ PDF ไว้ในโฟลเดอร์ "ข้อมูลลูกค้าPDF" → ใส่ PDF ลงใน zip ด้วยเหมือนเดิม
+  const pdfId = idFromUrl_(r.pdfUrl);
+  if (pdfId) {
+    try {
+      const pf = DriveApp.getFileById(pdfId);
+      const inFolder = pf.getParents().hasNext() && pf.getParents().next().getId() === folder.getId();
+      if (!inFolder) { size += pf.getSize(); blobs.push(pf.getBlob().setName(pf.getName())); }
+    } catch (e) { /* ไม่พบไฟล์ PDF ก็ zip เฉพาะรูป */ }
+  }
+  if (size > CFG.MAX_ZIP_MB * 1024 * 1024) throw new Error('โฟลเดอร์ใหญ่เกิน ' + CFG.MAX_ZIP_MB + ' MB กรุณาดาวน์โหลดจาก Google Drive');
   if (!blobs.length) throw new Error('โฟลเดอร์นี้ไม่มีไฟล์');
   const name = folder.getName() + '.zip';
   return { ok: true, name: name, mime: 'application/zip', b64: Utilities.base64Encode(Utilities.zip(blobs, name).getBytes()) };
@@ -852,6 +867,29 @@ function getRootFolder_() {
   props.setProperty('ROOT_FOLDER_ID', f.getId());
   return f;
 }
+/** ชื่อโฟลเดอร์พีเรียด เช่น "พีเรียดที่ 2 เดือนธันวาคม" (จากหน้าตั้งค่าของสาขา) */
+function periodFolderName_(series) {
+  const per = clean_(series && series.period).replace(/^พีเรียด\s*(ที่)?\s*/, '');
+  const month = clean_(series && series.month).replace(/^เดือน\s*/, '');
+  return safeName_('พีเรียดที่ ' + (per || '-') + (month ? ' เดือน' + month : ''));
+}
+
+/**
+ * ข้อมูลการ์ดZH / พีเรียดที่ 2 เดือนธันวาคม / ข้อมูลลูกค้า      (โฟลเดอร์ย่อยตามชื่อลูกค้า เก็บรูป)
+ *                                           / ข้อมูลลูกค้าPDF   (PDF ทุกใบรวมกัน)
+ *                                           / ข้อมูลลูกค้าSlide (Google Slides แก้ไขได้ รวมกัน)
+ */
+function periodFolders_(branch, series) {
+  const branchFolder = getOrCreateFolder_(getRootFolder_(), CFG.BRANCH_FOLDER_PREFIX + branch);
+  const per = getOrCreateFolder_(branchFolder, periodFolderName_(series));
+  return {
+    period: per,
+    customers: getOrCreateFolder_(per, 'ข้อมูลลูกค้า'),
+    pdf: getOrCreateFolder_(per, 'ข้อมูลลูกค้าPDF'),
+    slide: getOrCreateFolder_(per, 'ข้อมูลลูกค้าSlide'),
+  };
+}
+
 function getOrCreateFolder_(parent, name) {
   const it = parent.getFoldersByName(name);
   return it.hasNext() ? it.next() : parent.createFolder(name);
