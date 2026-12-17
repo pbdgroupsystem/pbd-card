@@ -143,7 +143,15 @@ function claimPosUnit_(billId, unitKey, model) {
 
 /* ======================= รายการบิลรอทำการ์ด ======================= */
 
-function posPending_(allowed, branch) {
+/** บิลรอทำการ์ดตามช่วงวันที่ในหน้าตั้งค่าของสาขา (ยังไม่ตั้ง → ตั้งแต่วันเริ่มใช้ POS) */
+function posPendingRange_(allowed, branch) {
+  const b = clean_(branch).toUpperCase();
+  const s = b ? getActiveSeries_(b) : null;
+  const range = s && s.from && s.to ? { from: s.from, to: s.to, period: s.period, month: s.month } : null;
+  return { rows: posPending_(allowed, b, range), range: range };
+}
+
+function posPending_(allowed, branch, range) {
   const b = clean_(branch).toUpperCase();
   const done = cardsByBill_();
   const items = {};
@@ -167,6 +175,7 @@ function posPending_(allowed, branch) {
         String(x['Bill Type'] || 'SALE').toUpperCase() === 'SALE' &&
         linesBy[x['Bill ID']] &&
         posDate_(x['Date']) >= POS.SINCE &&
+        (!range || (posDate_(x['Date']) >= range.from && posDate_(x['Date']) <= range.to)) &&
         allowed.indexOf(br) > -1 && (!b || br === b))) return false;
       const units = unitsBy[x['Bill ID']] = unitsOf_(linesBy[x['Bill ID']], items, done[x['Bill ID']], pById);
       return units.some(u => !u.account);              // ยังมีชิ้นที่ยังไม่ได้ทำการ์ด
@@ -221,6 +230,7 @@ function posBill_(allowed, billId) {
     fields: {
       name: clean_(cust['ชื่อลูกค้า'] || bill['ลูกค้า']).replace(/^(นาย|นางสาว|นาง|น\.ส\.|คุณ)\s*/, ''),
       phone: clean_(cust['โทรศัพท์']),
+      idNo: clean_(cust['เลขบัตรประชาชน']),
       address: addr,
       zone: clean_(cust['เขต/อำเภอ']),
       landmark: clean_(cust['หมายเหตุ']),

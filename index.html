@@ -68,6 +68,22 @@
   .series .grow{flex:1}
   .series.none{background:#5a1a1c}
 
+  /* หน้าตั้งค่า */
+  .setWrap{max-width:640px}
+  .setNow{background:#151515;color:#fff;border-radius:12px;padding:12px 16px;margin-bottom:14px;display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+  .setNow .k{font-size:12px;color:#bdbdbd}.setNow .v{font-family:Kanit;font-size:20px;font-weight:600}
+  .setNow .v.acc{color:#ff6b70}.setNow.none{background:#5a1a1c}
+  .setBtns{display:flex;gap:8px;margin-top:14px}.setBtns .btn{flex:1;padding:12px;font-size:15px}
+  .rangeBar{background:#fff;border-left:4px solid var(--red);border-radius:10px;padding:8px 12px;margin:-2px 0 10px;font-size:14px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  /* โฟลเดอร์สาขา (การ์ดที่ทำแล้ว) */
+  .folders{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .folder{display:flex;align-items:center;gap:10px;background:#fff;border:2px solid transparent;border-radius:12px;padding:10px 14px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06);min-width:150px}
+  .folder .ic{font-size:26px;line-height:1}
+  .folder b{font-family:Kanit;font-size:16px;display:block}
+  .folder .n{font-size:12px;color:var(--mut)}
+  .folder.on{border-color:var(--red);background:#fff3f3}
+  .folder a{font-size:12px;margin-left:auto}
+
   /* layout คอม: ฟอร์มซ้าย รูปขวา */
   .layout{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;align-items:start}
   .side{position:sticky;top:84px}
@@ -143,8 +159,9 @@
     <div class="brand"><img src="icons/icon-192.png" alt=""><h1>PBD Customer Card</h1></div>
     <nav class="tabs">
       <button type="button" class="tab" data-v="pos">บิล POS รอทำการ์ด <span class="badge" id="posCount"></span></button>
-      <button type="button" class="tab on" data-v="form">บันทึกการ์ด</button>
+      <button type="button" class="tab on" data-v="form">แบบฟอร์มการ์ด</button>
       <button type="button" class="tab" data-v="list">การ์ดที่ทำแล้ว</button>
+      <button type="button" class="tab" data-v="set">ตั้งค่า</button>
     </nav>
     <div class="tools">
       <select id="branch" title="สาขา"></select>
@@ -160,15 +177,8 @@
 <div class="bar" id="updBar">มีเวอร์ชันใหม่ของแอป <button type="button" class="btn" id="updBtn">อัปเดตเลย</button></div>
 
 <main>
-<!-- ================= บันทึกการ์ด ================= -->
+<!-- ================= แบบฟอร์มการ์ด ================= -->
 <div class="view on" id="v_form">
-  <div class="series" id="seriesBox">
-    <div><div class="k">พีเรียดที่</div><div class="v" id="sPeriod">–</div></div>
-    <div><div class="k">เลขที่บัญชีถัดไป</div><div class="v acc" id="sNext">–</div></div>
-    <div><div class="k">ทำแล้วในพีเรียดนี้</div><div class="v" id="sCount">–</div></div>
-    <div class="grow"><div class="k" id="sNote">กำลังโหลด...</div></div>
-    <button type="button" class="btn" id="newPeriodBtn">เริ่มพีเรียดใหม่</button>
-  </div>
 
   <div class="posBanner" id="posBanner">
     <div class="grow"><b class="t" id="pbTitle"></b><div class="hint" id="pbInfo"></div></div>
@@ -188,7 +198,7 @@
           <div><label>ชื่อซุปเปอร์ไวเซอร์</label><input name="supName"></div>
           <div><label>ชื่อผู้จัดการ</label><input name="bmName"></div>
         </div>
-        <div class="hint">เลขที่บัญชีจริงจะถูกจองตอนกดบันทึก (ถ้ามีคนบันทึกพร้อมกัน ระบบจะให้เลขถัดไปโดยไม่ซ้ำ)</div>
+        <div class="hint" id="sNote">เลขที่บัญชีจริงจะถูกจองตอนกดบันทึก (ถ้ามีคนบันทึกพร้อมกัน ระบบจะให้เลขถัดไปโดยไม่ซ้ำ)</div>
       </section>
 
       <section>
@@ -261,6 +271,7 @@
     <div><label>ทีม</label><select id="pTeam"><option value="">ทุกทีม</option></select></div>
     <div><button type="button" class="btn3" id="posReload">โหลดใหม่</button></div>
   </div>
+  <div class="rangeBar" id="posRange" style="display:none"></div>
   <div class="hint" style="margin:-4px 0 10px">บิลจาก PBD POS ที่มีลูกค้าและยังทำการ์ดไม่ครบ (ไม่รวมบิลที่ถูกยกเลิก) · การ์ด 1 ใบต่อสินค้า 1 ชิ้น เช่น ผ่อนกล้อง 2 ตัว = 2 ใบ (ไม่นับอุปกรณ์เสริม ค่าบริการ และของแถม) · กด "ทำการ์ด" แล้วฟอร์มจะเติมข้อมูลให้ เหลือแนบรูปและกรอกส่วนที่ POS ไม่มี</div>
   <div class="tbl"><table>
     <thead><tr><th>วันที่ขาย</th><th>เลขบิล</th><th>ลูกค้า</th><th>เบอร์โทร</th><th>สินค้า</th><th>ประเภท</th><th>ยอดบิล</th><th>ค้างชำระ</th><th>เซลล์ / ทีม</th><th></th></tr></thead>
@@ -270,6 +281,7 @@
 
 <!-- ================= การ์ดที่ทำแล้ว ================= -->
 <div class="view" id="v_list">
+  <div class="folders" id="folders"></div>
   <div class="filters">
     <div class="grow"><label>ค้นหา</label><input id="q" placeholder="ชื่อลูกค้า / เลขที่บัญชี / เบอร์โทร / เลขไอดีกล้อง"></div>
     <div><label>พีเรียด</label><select id="fPeriod"><option value="">ทุกพีเรียด</option></select></div>
@@ -278,13 +290,34 @@
   </div>
   <div class="stats">
     <div class="stat"><div class="k">การ์ดที่แสดง</div><div class="v" id="stShown">0</div></div>
-    <div class="stat"><div class="k">ทั้งหมดของสาขา</div><div class="v" id="stAll">0</div></div>
+    <div class="stat"><div class="k">ทั้งหมดในโฟลเดอร์สาขา</div><div class="v" id="stAll">0</div></div>
     <div class="stat"><div class="k">วันนี้</div><div class="v" id="stToday">0</div></div>
   </div>
   <div class="tbl"><table>
     <thead><tr><th>วันที่บันทึก</th><th>สถานะ</th><th>เลขที่บัญชี</th><th>พีเรียด</th><th>ชื่อลูกค้า</th><th>เบอร์โทร</th><th>สินค้า / รุ่น</th><th>ไอดีกล้อง</th><th>เซลล์</th><th>ดาวน์โหลด</th></tr></thead>
     <tbody id="tb"><tr><td colspan="10" class="empty">กำลังโหลด...</td></tr></tbody>
   </table></div>
+</div>
+<!-- ================= ตั้งค่า ================= -->
+<div class="view" id="v_set">
+  <div class="setWrap">
+    <div class="setNow" id="setNow"><div class="k">กำลังโหลด...</div></div>
+    <section>
+      <h2>ตั้งค่าพีเรียดของสาขา</h2>
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <div class="full"><label>สาขา</label><select id="stBranch"></select></div>
+        <div><label>พีเรียดที่</label><input id="stPeriod" placeholder="เช่น 26"></div>
+        <div><label>เดือน</label><select id="stMonth"></select></div>
+        <div><label>วันที่</label><input type="date" id="stFrom"></div>
+        <div><label>ถึงวันที่</label><input type="date" id="stTo"></div>
+        <div class="full"><label>เลขการ์ดเริ่มต้น</label><input id="stStart" placeholder="เช่น ZH2620221" style="text-transform:uppercase">
+          <div class="hint" id="stPrev"></div></div>
+      </div>
+      <div class="hint">ระบบจำค่าที่บันทึกไว้จนกว่าจะเปลี่ยน · ตั้งแยกได้ทีละสาขา · บิล POS รอทำการ์ดจะแสดงเฉพาะบิลในช่วงวันที่นี้ · ถ้าเปลี่ยนพีเรียดหรือเลขการ์ดเริ่มต้นหลังทำการ์ดไปแล้ว ระบบจะเริ่มรันเลขชุดใหม่จากเลขที่ใส่</div>
+      <div class="err" id="stErr"></div>
+      <div class="setBtns"><button type="button" class="btn" id="stSave">บันทึก</button></div>
+    </section>
+  </div>
 </div>
 </main>
 
@@ -358,23 +391,21 @@ function fillBranches(){
   sel.innerHTML = BRANCHES.map(b => `<option>${b}</option>`).join('');
   sel.value = BRANCHES.includes(qb) ? qb : (BRANCHES.includes(saved) ? saved : BRANCHES[0]);
 }
-$('#branch').addEventListener('change', () => { LS.set('pbdCardBranch', $('#branch').value); loadSeries(); loadPos(curView !== 'pos'); if (curView === 'list') loadList(); });
+$('#branch').addEventListener('change', () => { LS.set('pbdCardBranch', $('#branch').value); loadSeries(); loadPos(curView !== 'pos'); if (curView === 'list') renderList(); });
 const branch = () => $('#branch').value;
 
 /* ================= เลขที่บัญชี / พีเรียด ================= */
 function renderSeries(s, offline){
   SERIES = s;
-  const box = $('#seriesBox');
-  box.classList.toggle('none', !s);
-  $('#sPeriod').textContent = s ? s.period : '–';
-  $('#sNext').textContent = s ? s.next : 'ยังไม่ได้เริ่ม';
-  $('#sCount').textContent = s ? s.count + ' ใบ' : '–';
-  $('#sNote').innerHTML = !s
-    ? `สาขา ${branch()} ยังไม่มีพีเรียด — กด <b>เริ่มพีเรียดใหม่</b> แล้วใส่เลขที่บัญชีชุดแรก`
-    : `เริ่มที่ ${esc(s.start)} · เมื่อ ${esc(s.startedAt)}${s.lastUsed ? ' · ล่าสุด ' + esc(s.lastUsed) : ''}${offline ? '<br>⚠️ ออฟไลน์: เลขจริงจะได้ตอนส่งข้อมูล' : ''}`;
+  renderSeriesNote(s, offline);
   form.account.value = s ? s.next : '';
   form.period.value = s ? s.period : '';
   makeQrCustomer();
+}
+function renderSeriesNote(s, offline){
+  $('#sNote').innerHTML = !s
+    ? `⚠️ สาขา ${esc(branch())} ยังไม่ได้ตั้งค่าพีเรียด — ไปที่หน้า <b>ตั้งค่า</b> แล้วใส่พีเรียดและเลขการ์ดเริ่มต้น`
+    : `สาขา ${esc(branch())} · พีเรียด ${esc(s.period)}${s.month ? ' (' + esc(s.month) + ')' : ''} · ทำแล้ว ${s.count} ใบ · เลขที่บัญชีจริงจะถูกจองตอนกดบันทึก${offline ? '<br>⚠️ ออฟไลน์: เลขจริงจะได้ตอนส่งข้อมูล' : ''}`;
 }
 async function loadSeries(){
   const b = branch(), cacheKey = 'pbdCardSeries_' + b;
@@ -391,33 +422,74 @@ async function loadSeries(){
   }
 }
 
-$('#newPeriodBtn').onclick = () => {
-  const s = SERIES;
-  showBox(`<h3>เริ่มพีเรียดใหม่ — สาขา ${esc(branch())}</h3>
-    ${s ? `<p style="font-size:14px">พีเรียด <b>${esc(s.period)}</b> (ทำแล้ว ${s.count} ใบ ล่าสุด ${esc(s.lastUsed || '-')}) จะถูกปิด และเริ่มรันเลขชุดใหม่</p>` : '<p style="font-size:14px">ใส่เลขที่บัญชีชุดแรก หลังจากนี้ระบบจะรันเลขต่อให้อัตโนมัติ</p>'}
-    <div class="lf"><label>พีเรียดที่</label><input id="npPeriod" placeholder="เช่น 26"></div>
-    <div class="lf"><label>เลขที่บัญชีเริ่มต้น</label><input id="npStart" placeholder="เช่น ${esc(branch())}2620221" style="text-transform:uppercase"></div>
-    <div class="hint" id="npPrev"></div>
-    <div class="err" id="npErr"></div>
-    <div class="btns"><button class="btn2" onclick="hideBox()">ยกเลิก</button><button class="btn" id="npBtn">เริ่มพีเรียด</button></div>`);
-  const prev = () => {
-    const v = $('#npStart').value.trim().toUpperCase(), m = v.match(/^([A-Z]+)(\d+)$/);
-    $('#npPrev').textContent = m ? `ใบแรก ${v} → ถัดไป ${nextAcc(v)} → ${nextAcc(nextAcc(v))} ...` : '';
-  };
-  $('#npStart').addEventListener('input', prev);
-  $('#npBtn').onclick = async () => {
-    const period = $('#npPeriod').value.trim(), start = $('#npStart').value.trim().toUpperCase().replace(/\s+/g,'');
-    if (!period) return $('#npErr').textContent = 'กรุณาใส่พีเรียดที่';
-    if (!/^[A-Z]+\d+$/.test(start)) return $('#npErr').textContent = 'เลขที่บัญชีต้องเป็นตัวอักษรตามด้วยตัวเลข เช่น ZH2620221';
-    if (!confirm(`ยืนยันเริ่มพีเรียด ${period} ที่เลข ${start}?`)) return;
-    $('#npBtn').disabled = true; $('#npErr').textContent = 'กำลังบันทึก...';
-    try {
-      const r = await api({action:'startPeriod', branch:branch(), period, start});
-      if (!r.ok) throw new Error(r.error);
-      LS.set('pbdCardSeries_' + branch(), r.series); renderSeries(r.series); hideBox();
-    } catch(e){ $('#npErr').textContent = isNetErr(e) ? 'ต้องออนไลน์จึงจะเริ่มพีเรียดได้' : e.message; $('#npBtn').disabled = false; }
-  };
-  setTimeout(() => $('#npPeriod').focus(), 50);
+/* ================= ตั้งค่า (แยกแต่ละสาขา) ================= */
+const TH_MONTHS = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+$('#stMonth').innerHTML = '<option value="">-- เลือกเดือน --</option>' + TH_MONTHS.map(m => `<option>${m}</option>`).join('');
+let SETTINGS = LS.get('pbdCardSettings', {});
+const stB = () => $('#stBranch').value;
+function fillSetForm(){
+  const b = stB(), s = SETTINGS[b] || null;
+  const box = $('#setNow');
+  box.classList.toggle('none', !s);
+  box.innerHTML = s
+    ? `<div><div class="k">สาขา</div><div class="v">${esc(b)}</div></div>
+       <div><div class="k">พีเรียดที่</div><div class="v">${esc(s.period)}</div></div>
+       <div><div class="k">เลขที่บัญชีถัดไป</div><div class="v acc">${esc(s.next)}</div></div>
+       <div><div class="k">ทำแล้วในพีเรียดนี้</div><div class="v">${s.count} ใบ</div></div>`
+    : `<div><div class="k">สาขา ${esc(b)}</div><div class="v">ยังไม่ได้ตั้งค่า</div></div>`;
+  $('#stPeriod').value = s ? s.period : '';
+  $('#stMonth').value = s && TH_MONTHS.includes(s.month) ? s.month : '';
+  $('#stFrom').value = s ? (s.from || '') : '';
+  $('#stTo').value = s ? (s.to || '') : '';
+  $('#stStart').value = s ? s.start : '';
+  $('#stStart').placeholder = 'เช่น ' + b + '2620221';
+  $('#stErr').textContent = ''; stPrev();
+}
+function stPrev(){
+  const v = $('#stStart').value.trim().toUpperCase().replace(/\s+/g,''), m = v.match(/^([A-Z]+)(\d+)$/);
+  $('#stPrev').textContent = m ? `ใบแรก ${v} → ถัดไป ${nextAcc(v)} → ${nextAcc(nextAcc(v))} ...` : '';
+}
+$('#stStart').addEventListener('input', stPrev);
+$('#stBranch').onchange = fillSetForm;
+async function loadSettings(){
+  const sel = $('#stBranch'), cur = sel.value || branch();
+  sel.innerHTML = BRANCHES.map(b => `<option>${b}</option>`).join('');
+  sel.value = BRANCHES.includes(cur) ? cur : BRANCHES[0];
+  fillSetForm();
+  if (!navigator.onLine) return;
+  try {
+    const r = await api({action:'settings'});
+    if (!r.ok) throw new Error(r.error);
+    SETTINGS = r.settings || {}; LS.set('pbdCardSettings', SETTINGS);
+    Object.keys(SETTINGS).forEach(b => LS.set('pbdCardSeries_' + b, SETTINGS[b]));
+    fillSetForm();
+  } catch(e){
+    if (/รหัส/.test(e.message)) return showLogin(e.message);
+    $('#stErr').textContent = 'โหลดค่าที่ตั้งไว้ไม่ได้: ' + (isNetErr(e) ? 'ไม่มีสัญญาณ' : e.message);
+  }
+}
+$('#stSave').onclick = async () => {
+  const b = stB(), old = SETTINGS[b] || null;
+  const req = {action:'saveSettings', branch:b, period:$('#stPeriod').value.trim(), month:$('#stMonth').value,
+    from:$('#stFrom').value, to:$('#stTo').value, start:$('#stStart').value.trim().toUpperCase().replace(/\s+/g,'')};
+  const err = m => { $('#stErr').textContent = m; };
+  if (!req.period) return err('กรุณาใส่พีเรียดที่');
+  if (!req.month) return err('กรุณาเลือกเดือน');
+  if (!req.from || !req.to) return err('กรุณาใส่วันที่ ถึง วันที่');
+  if (req.from > req.to) return err('วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');
+  if (!/^[A-Z]+\d+$/.test(req.start)) return err('เลขการ์ดเริ่มต้นต้องเป็นตัวอักษรตามด้วยตัวเลข เช่น ' + b + '2620221');
+  const newRun = old && (old.period !== req.period || (String(old.start).toUpperCase() !== req.start && old.count > 0));
+  if (newRun && !confirm(`พีเรียด ${old.period} (ทำแล้ว ${old.count} ใบ) จะถูกปิด และเริ่มรันเลขใหม่ที่ ${req.start}\nยืนยันหรือไม่?`)) return;
+  $('#stSave').disabled = true; err('กำลังบันทึก...');
+  try {
+    const r = await api(req);
+    if (!r.ok) throw new Error(r.error);
+    SETTINGS[b] = r.series; LS.set('pbdCardSettings', SETTINGS); LS.set('pbdCardSeries_' + b, r.series);
+    if (b === branch()){ renderSeries(r.series); posCache = null; loadPos(true); }
+    fillSetForm();
+    toast(`บันทึกค่าตั้งค่าสาขา <b>${esc(b)}</b> แล้ว${r.mode === 'new' ? ' — เริ่มรันเลขชุดใหม่ที่ ' + esc(r.series.start) : ''}`, 'ok');
+  } catch(e){ err(isNetErr(e) ? 'ต้องออนไลน์จึงจะบันทึกได้' : e.message); }
+  $('#stSave').disabled = false;
 };
 function nextAcc(acc){
   const m = acc.match(/^([A-Z]+)(\d+)$/); if (!m) return acc;
@@ -623,7 +695,7 @@ form.addEventListener('submit', async e => {
   e.preventDefault();
   const fields = getFields();
   if (!fields.name) return alert('กรุณากรอกชื่อลูกค้า');
-  if (!SERIES && navigator.onLine) return alert('สาขานี้ยังไม่ได้เริ่มพีเรียด กรุณากด "เริ่มพีเรียดใหม่" ก่อน');
+  if (!SERIES && navigator.onLine) return alert('สาขานี้ยังไม่ได้ตั้งค่าพีเรียด กรุณาไปที่หน้า "ตั้งค่า" ก่อน');
   const missing = ['idcard','order','custProduct','house'].filter(k => !images[k]).map(k => SLOTS.find(s => s.key === k).label);
   if (missing.length && !confirm('ยังไม่ได้แนบ:\n' + missing.join('\n') + '\n\nบันทึกต่อหรือไม่?')) return;
 
@@ -717,7 +789,7 @@ async function flushQ(){
             LS.set('pbdCardSeries_' + it.branch, r.series);
             const pending = (await qAll()).filter(i => i.qstatus !== 'error' && i.branch === branch()).length;
             let s = Object.assign({}, r.series); for (let i = 0; i < pending; i++){ s.next = nextAcc(s.next); s.count++; }
-            SERIES = s; if (!form.name.value.trim()) renderSeries(s); else { $('#sNext').textContent = s.next; $('#sCount').textContent = s.count + ' ใบ'; }
+            SERIES = s; if (!form.name.value.trim()) renderSeries(s); else renderSeriesNote(s);
           }
           toast(`✅ <b>${esc(r.account)}</b> — ${esc(it.fields.name)}<br><span class="hint">บันทึกแล้ว กำลังสร้าง PDF ในเบื้องหลัง (ดูได้ที่ "การ์ดที่ทำแล้ว")</span>`, 'ok');
         } else {
@@ -779,8 +851,9 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   curView = t.dataset.v;
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v_' + curView));
-  if (curView === 'list' && (!listCache || listCache.branch !== branch())) loadList();
+  if (curView === 'list'){ if (!listCache) loadList(); else renderList(); }
   if (curView === 'pos') loadPos(posCache && posCache.branch === branch());
+  if (curView === 'set') loadSettings();
 });
 $('#reloadBtn').onclick = () => loadList();
 ['input','change'].forEach(ev => { $('#q').addEventListener(ev, debounce(renderList, 200)); });
@@ -789,25 +862,48 @@ $('#fPeriod').onchange = renderList; $('#fSale').onchange = renderList;
 async function loadList(silent){
   if (!silent) $('#tb').innerHTML = '<tr><td colspan="10" class="empty">กำลังโหลด...</td></tr>';
   try {
-    const r = await api({action:'list', branch:branch()});
+    const r = await api({action:'list', branch:''});        // ทุกสาขาที่ดูแล แล้วแยกโฟลเดอร์ตามสาขาในหน้าเว็บ
     if (!r.ok) throw new Error(r.error);
-    listCache = {branch: branch(), rows: r.rows};
-    const uniq = k => [...new Set(r.rows.map(x => x[k]).filter(Boolean))];
-    const per = uniq('period').sort((a,b) => String(b).localeCompare(String(a), 'th', {numeric:true}));
-    $('#fPeriod').innerHTML = '<option value="">ทุกพีเรียด</option>' + per.map(p => `<option>${esc(p)}</option>`).join('');
-    if (SERIES && per.includes(SERIES.period)) $('#fPeriod').value = SERIES.period;
-    $('#fSale').innerHTML = '<option value="">ทุกคน</option>' + uniq('sale').sort().map(p => `<option>${esc(p)}</option>`).join('');
+    listCache = {rows: r.rows, folders: r.folders || {}};
     renderList();
   } catch(e){
     if (/รหัส/.test(e.message)) return showLogin(e.message);
     $('#tb').innerHTML = `<tr><td colspan="10" class="empty">โหลดไม่ได้: ${esc(isNetErr(e) ? 'ไม่มีสัญญาณอินเทอร์เน็ต' : e.message)}</td></tr>`;
   }
 }
+function openFolder(b){
+  if (b === branch()) return;
+  $('#branch').value = b; $('#branch').dispatchEvent(new Event('change'));
+}
+function renderFolders(){
+  const all = listCache.rows, f = listCache.folders || {};
+  $('#folders').innerHTML = BRANCHES.map(b => {
+    const n = all.filter(r => r.branch === b).length;
+    return `<div class="folder${b === branch() ? ' on' : ''}" role="button" tabindex="0" onclick="openFolder('${esc(b)}')">
+      <span class="ic">${b === branch() ? '📂' : '📁'}</span>
+      <div><b>สาขา ${esc(b)}</b><div class="n">${n} ใบ</div></div>
+      ${f[b] ? `<a href="${esc(f[b])}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Drive</a>` : ''}
+    </div>`;
+  }).join('');
+}
+function fillListFilters(){
+  if (listCache.filtersFor === branch()) return;
+  listCache.filtersFor = branch();
+  const rows = listCache.rows.filter(r => r.branch === branch());
+  {
+    const uniq = k => [...new Set(rows.map(x => x[k]).filter(Boolean))];
+    const per = uniq('period').sort((a,b) => String(b).localeCompare(String(a), 'th', {numeric:true}));
+    $('#fPeriod').innerHTML = '<option value="">ทุกพีเรียด</option>' + per.map(p => `<option>${esc(p)}</option>`).join('');
+    if (SERIES && per.includes(SERIES.period)) $('#fPeriod').value = SERIES.period;
+    $('#fSale').innerHTML = '<option value="">ทุกคน</option>' + uniq('sale').sort().map(p => `<option>${esc(p)}</option>`).join('');
+  }
+}
 function renderList(){
   if (!listCache) return;
+  renderFolders(); fillListFilters();
   const q = $('#q').value.trim().toLowerCase(), per = $('#fPeriod').value, sale = $('#fSale').value;
   const today = new Date().toLocaleDateString('sv-SE', {timeZone:'Asia/Bangkok'});
-  const all = listCache.rows;
+  const all = listCache.rows.filter(r => r.branch === branch());
   const rows = all.filter(r => (!per || r.period === per) && (!sale || r.sale === sale) &&
     (!q || [r.account, r.name, r.phone, r.cameraId, r.product, r.model].join(' ').toLowerCase().includes(q)));
   $('#stShown').textContent = rows.length; $('#stAll').textContent = all.length;
@@ -834,8 +930,9 @@ async function retryCard(account, btn){
 // หน้ารายการ: มีการ์ดที่กำลังสร้าง → รีเฟรชเองทุก 20 วินาที
 setInterval(() => {
   if (curView === 'list' && listCache && navigator.onLine && document.visibilityState === 'visible' &&
-      listCache.rows.some(r => !r.pdfUrl && r.status !== 'ผิดพลาด')) loadList(true);
+      listCache.rows.some(r => !r.pdfUrl && r.status !== 'ผิดพลาด')) { listCache.filtersFor = ''; loadList(true); }
 }, 20000);
+function thDate(d){ const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${Number(m[1]) + 543}` : d; }
 function fmtTime(t){
   const m = String(t).match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
   return m ? `${m[3]}/${m[2]}/${Number(m[1]) + 543} ${m[4]}` : t;
@@ -864,7 +961,12 @@ async function loadPos(silent){
   try {
     const r = await api({action:'posPending', branch:branch()});
     if (!r.ok) throw new Error(r.error);
-    posCache = {branch: branch(), rows: r.rows};
+    posCache = {branch: branch(), rows: r.rows, range: r.range || null};
+    const rg = r.range, rb = $('#posRange');
+    rb.style.display = 'block';
+    rb.innerHTML = rg
+      ? `แสดงบิลวันที่ <b>${esc(thDate(rg.from))}</b> ถึง <b>${esc(thDate(rg.to))}</b> (พีเรียด ${esc(rg.period)}${rg.month ? ' · ' + esc(rg.month) : ''}) ตามหน้าตั้งค่าของสาขา ${esc(branch())}`
+      : `สาขา ${esc(branch())} ยังไม่ได้ตั้งช่วงวันที่ — แสดงบิลทั้งหมดตั้งแต่เริ่มใช้ POS · ตั้งช่วงวันที่ได้ที่หน้า <b>ตั้งค่า</b>`;
     const teams = [...new Set(r.rows.map(x => x.team).filter(Boolean))].sort();
     const cur = $('#pTeam').value;
     $('#pTeam').innerHTML = '<option value="">ทุกทีม</option>' + teams.map(t => `<option>${esc(t)}</option>`).join('');
@@ -890,13 +992,13 @@ function renderPos(){
       <td>${money(r.total)}</td><td>${r.outstanding ? money(r.outstanding) : '-'}</td>
       <td>${esc(r.seller)}<div class="hint">${esc(r.team)}</div></td>
       <td><button class="btn sm" onclick="usePosBill('${esc(r.billId)}',this)">${r.cardsDone ? 'ทำใบที่ ' + (r.cardsDone + 1) : 'ทำการ์ด'}</button></td>
-    </tr>`).join('') : `<tr><td colspan="10" class="empty">${all.length ? 'ไม่พบบิลตามเงื่อนไข' : 'ไม่มีบิลที่รอทำการ์ด 🎉'}</td></tr>`;
+    </tr>`).join('') : `<tr><td colspan="10" class="empty">${all.length ? 'ไม่พบบิลตามเงื่อนไข' : (posCache.range ? 'ไม่มีบิลที่รอทำการ์ดในช่วงวันที่นี้ 🎉' : 'ไม่มีบิลที่รอทำการ์ด 🎉')}</td></tr>`;
 }
 $('#posReload').onclick = () => loadPos();
 $('#pq').addEventListener('input', debounce(renderPos, 200));
 $('#pType').onchange = renderPos; $('#pTeam').onchange = renderPos;
 
-const POS_FIELDS = ['name','phone','address','zone','landmark','saleName','supName','bmName'];
+const POS_FIELDS = ['name','idNo','phone','address','zone','landmark','saleName','supName','bmName'];
 const LINE_FIELDS = ['product','model','point','cashPrice','hpPrice','down','term','monthly'];
 
 async function usePosBill(billId, btn){
@@ -939,7 +1041,7 @@ function renderPosBanner(){
   $('#pbTitle').textContent = `ทำการ์ดจากบิล POS ${x.billId}`;
   const us = POSLINK.units, n = us.length, done = us.filter(u => u.account).length;
   const cardNo = n > 1 ? ` · การ์ดใบที่ ${done + 1} จาก ${n} ใบ (1 ใบต่อสินค้า 1 ชิ้น)` : '';
-  $('#pbInfo').innerHTML = `ขายวันที่ ${esc(fmtTime(x.date + ' ' + (x.time || '00:00')))} · ทีม ${esc(x.team)} · ยอดบิล ${money(x.total)} บาท${x.outstanding ? ' · ค้างชำระ ' + money(x.outstanding) + ' บาท' : ''}${cardNo}<br>ช่องสีเหลืองมาจาก POS (แก้ไขได้) · ยังต้องกรอก: เลขบัตรประชาชน, เลขไอดีกล้อง${n > 1 ? 'ของชิ้นนี้' : ''}, ลักษณะบ้าน, แผนที่ และแนบรูป`;
+  $('#pbInfo').innerHTML = `ขายวันที่ ${esc(fmtTime(x.date + ' ' + (x.time || '00:00')))} · ทีม ${esc(x.team)} · ยอดบิล ${money(x.total)} บาท${x.outstanding ? ' · ค้างชำระ ' + money(x.outstanding) + ' บาท' : ''}${cardNo}<br>ช่องสีเหลืองมาจาก POS (แก้ไขได้) · ยังต้องกรอก: ${form.idNo.value ? '' : 'เลขบัตรประชาชน (ใน POS ยังไม่มี), '}เลขไอดีกล้อง${n > 1 ? 'ของชิ้นนี้' : ''}, ลักษณะบ้าน, แผนที่ และแนบรูป`;
   const multi = n > 1;
   $('#pbLineWrap').style.display = multi ? 'block' : 'none';
   if (multi){

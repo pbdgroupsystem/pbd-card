@@ -4,7 +4,8 @@
  * แอป (index.html / PWA) เรียกทุกอย่างผ่าน api() ด้วย {action, key, ...}
  *   whoami      ตรวจรหัสเข้าใช้งาน → สาขาที่เข้าถึงได้
  *   series      ดูพีเรียดปัจจุบันและเลขที่บัญชีถัดไปของสาขา
- *   startPeriod เริ่มพีเรียดใหม่ (แอดมินใส่เลขที่บัญชีเริ่มต้นเอง)
+ *   saveSettings หน้าตั้งค่า: บันทึกพีเรียด เดือน ช่วงวันที่ และเลขการ์ดเริ่มต้นของสาขา (แยกแต่ละสาขา)
+ *   startPeriod เริ่มพีเรียดใหม่ (แอปเวอร์ชันเก่า)
  *   submit      บันทึกการ์ด: ระบบจองเลขที่บัญชีถัดไปให้อัตโนมัติ → สร้างโฟลเดอร์/รูป/Slides/PDF → ลงชีต
  *   list        รายการการ์ดที่ทำแล้ว
  *   zip / pdf   ดาวน์โหลดโฟลเดอร์ลูกค้า (.zip) หรือไฟล์ PDF
@@ -61,7 +62,9 @@ const SHEET_HEADERS = [
   'ราคาเงินสด', 'ราคาเช่าซื้อ', 'ดาวน์แล้ว', 'เงื่อนไขการชำระ (เดือน)', 'ชำระเดือนละ', 'ค่าธรรมเนียมเช่าซื้อ/เดือน',
   'ลิงก์โฟลเดอร์', 'ลิงก์ PDF', 'ลิงก์ Slides', 'ผู้ส่ง', 'Bill ID', 'POS Customer ID', 'สถานะการ์ด', 'ข้อผิดพลาด', 'POS ชิ้น',
 ];
-const SERIES_HEADERS = ['สาขา', 'พีเรียดที่', 'เลขเริ่มต้น', 'เลขล่าสุดที่ใช้', 'เลขถัดไป', 'จำนวนการ์ด', 'เริ่มเมื่อ', 'สถานะ'];
+const SERIES_HEADERS = ['สาขา', 'พีเรียดที่', 'เลขเริ่มต้น', 'เลขล่าสุดที่ใช้', 'เลขถัดไป', 'จำนวนการ์ด', 'เริ่มเมื่อ', 'สถานะ',
+  'เดือน', 'วันที่เริ่ม', 'วันที่สิ้นสุด', 'แก้ไขเมื่อ'];
+const TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
 const ACTIVE = 'ใช้งาน', CLOSED = 'ปิดแล้ว';
 
 /* ======================= Web endpoints ======================= */
@@ -87,10 +90,11 @@ function api(req) {
     const allowed = auth_(req.key);
     const action = req.action || 'submit';
     if (action === 'whoami') return { ok: true, branches: allowed };
-    if (action === 'list') return { ok: true, rows: listCards_(allowed, req.branch) };
+    if (action === 'list') return { ok: true, rows: listCards_(allowed, req.branch), folders: branchFolders_(allowed) };
     if (action === 'zip') return zipFolder_(allowed, req.account);
     if (action === 'pdf') return pdfFile_(allowed, req.account);
-    if (action === 'posPending') return { ok: true, rows: posPending_(allowed, req.branch) };   // Pos.gs
+    if (action === 'posPending') return Object.assign({ ok: true }, posPendingRange_(allowed, req.branch));   // Pos.gs
+    if (action === 'settings') return { ok: true, settings: settingsAll_(allowed) };
     if (action === 'posBill') return posBill_(allowed, req.billId);                              // Pos.gs
     if (action === 'retry') return retryJob_(allowed, req.account);
     if (action === 'mapPos') return mapPos_(req.url);                                            // อ่านพิกัดหมุดจากลิงก์ Google Maps
@@ -102,6 +106,7 @@ function api(req) {
     const lock = LockService.getScriptLock();
     lock.waitLock(90000);
     try {
+      if (action === 'saveSettings') return saveSettings_(branch, req);
       if (action === 'startPeriod') return startPeriod_(branch, req.period, req.start);
       if (action === 'submit') return Object.assign({ ok: true }, createCard(req, branch));
     } finally { lock.releaseLock(); }
@@ -163,6 +168,11 @@ function getSeriesSheet_() {
     sh.getRange(1, 1, 1, SERIES_HEADERS.length).setFontWeight('bold').setBackground('#151515').setFontColor('#ffffff');
     sh.getRange('C:E').setNumberFormat('@');
   }
+  if (sh.getLastColumn() < SERIES_HEADERS.length) {          // ชีตเดิม: เพิ่มคอลัมน์ เดือน / ช่วงวันที่
+    sh.getRange(1, 1, 1, SERIES_HEADERS.length).setValues([SERIES_HEADERS])
+      .setFontWeight('bold').setBackground('#151515').setFontColor('#ffffff');
+  }
+  sh.getRange('J:K').setNumberFormat('@');
   return sh;
 }
 
@@ -172,7 +182,8 @@ function getActiveSeries_(branch) {
   for (let i = v.length - 1; i >= 1; i--) {
     if (v[i][0] === branch && v[i][7] === ACTIVE) {
       return { row: i + 1, branch: v[i][0], period: v[i][1], start: v[i][2], lastUsed: v[i][3],
-               next: v[i][4], count: Number(v[i][5]) || 0, startedAt: v[i][6] };
+               next: v[i][4], count: Number(v[i][5]) || 0, startedAt: v[i][6],
+               month: v[i][8] || '', from: isoDate_(v[i][9]), to: isoDate_(v[i][10]), savedAt: v[i][11] || '' };
     }
   }
   return null;
@@ -189,8 +200,79 @@ function startPeriod_(branch, period, start) {
   const sh = getSeriesSheet_();
   const old = getActiveSeries_(branch);
   if (old) sh.getRange(old.row, 8).setValue(CLOSED);
-  sh.appendRow([branch, period, acc, '', acc, 0, now_(), ACTIVE]);
+  sh.appendRow([branch, period, acc, '', acc, 0, now_(), ACTIVE].concat(old ? [old.month, old.from, old.to, now_()] : ['', '', '', now_()]));
   return { ok: true, series: publicSeries_(getActiveSeries_(branch)), closed: publicSeries_(old) };
+}
+
+/* ---------- หน้าตั้งค่า (แยกแต่ละสาขา) ---------- */
+
+/** ค่าที่ตั้งไว้ของทุกสาขาที่รหัสนี้ดูแล { ZH: {...} | null } */
+function settingsAll_(allowed) {
+  const out = {};
+  allowed.forEach(b => { out[b] = publicSeries_(getActiveSeries_(b)); });
+  return out;
+}
+
+/**
+ * บันทึกหน้าตั้งค่าของสาขา
+ *   พีเรียดและเลขเริ่มต้นเดิม → แก้เดือน / ช่วงวันที่ในแถวเดิม (เลขรันต่อ)
+ *   พีเรียดเดิม ยังไม่ได้ทำการ์ดสักใบ → แก้เลขเริ่มต้นในแถวเดิมได้
+ *   นอกนั้น (พีเรียดใหม่ หรือเปลี่ยนเลขหลังทำการ์ดแล้ว) → ปิดชุดเดิม เริ่มรันเลขชุดใหม่
+ */
+function saveSettings_(branch, req) {
+  const period = clean_(req.period);
+  if (!period) throw new Error('กรุณาระบุพีเรียดที่');
+  const month = clean_(req.month);
+  if (TH_MONTHS.indexOf(month) < 0) throw new Error('กรุณาเลือกเดือน');
+  const from = isoDate_(req.from), to = isoDate_(req.to);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error('กรุณาระบุวันที่ ถึง วันที่');
+  if (from > to) throw new Error('วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');
+  const p = parseAcc_(req.start);
+  const acc = p.prefix + p.digits;
+
+  const sh = getSeriesSheet_();
+  const old = getActiveSeries_(branch);
+  const tail = [month, from, to, now_()];
+  let mode;
+  if (old && old.period === period && String(old.start).toUpperCase() === acc) {
+    sh.getRange(old.row, 9, 1, 4).setValues([tail]);
+    mode = 'updated';
+  } else if (old && old.period === period && !old.count) {
+    if (accountsUsed_().has(acc)) throw new Error('เลขการ์ด ' + acc + ' ถูกใช้ไปแล้ว กรุณาใช้เลขอื่น');
+    sh.getRange(old.row, 3, 1, 3).setValues([[acc, '', acc]]);
+    sh.getRange(old.row, 9, 1, 4).setValues([tail]);
+    mode = 'updated';
+  } else {
+    if (accountsUsed_().has(acc)) throw new Error('เลขการ์ด ' + acc + ' ถูกใช้ไปแล้ว กรุณาใช้เลขอื่น');
+    if (old) sh.getRange(old.row, 8).setValue(CLOSED);
+    sh.appendRow([branch, period, acc, '', acc, 0, now_(), ACTIVE].concat(tail));
+    mode = 'new';
+  }
+  return { ok: true, mode: mode, series: publicSeries_(getActiveSeries_(branch)), closed: mode === 'new' ? publicSeries_(old) : null };
+}
+
+/** วันที่จากชีต/แอป → yyyy-MM-dd (รับ yyyy-m-d และ d/m/yyyy ทั้ง ค.ศ. และ พ.ศ.) */
+function isoDate_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, CFG.TZ, 'yyyy-MM-dd');
+  const s = clean_(v);
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) { let y = Number(m[1]); if (y > 2400) y -= 543; return y + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2); }
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) { let y = Number(m[3]); if (y > 2400) y -= 543; return y + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2); }
+  return s;
+}
+
+/** โฟลเดอร์การ์ดใน Drive ของแต่ละสาขา (ข้อมูลการ์ดZH, ...) — ไม่สร้างใหม่ ถ้ายังไม่มีให้ค่าว่าง */
+function branchFolders_(allowed) {
+  const out = {};
+  try {
+    const root = getRootFolder_();
+    allowed.forEach(b => {
+      const it = root.getFoldersByName(CFG.BRANCH_FOLDER_PREFIX + b);
+      out[b] = it.hasNext() ? it.next().getUrl() : '';
+    });
+  } catch (e) { /* ไม่มีสิทธิ์ Drive ก็ยังแสดงรายการได้ */ }
+  return out;
 }
 
 function accountsUsed_() {
@@ -232,7 +314,7 @@ function createCard(req, branch) {
 
   // จองเลขที่บัญชีถัดไป (อยู่ใน lock แล้ว จึงไม่ซ้ำกัน)
   const series = getActiveSeries_(branch);
-  if (!series) throw new Error('สาขา ' + branch + ' ยังไม่ได้เริ่มพีเรียด กรุณากด "เริ่มพีเรียดใหม่" และใส่เลขที่บัญชีชุดแรก');
+  if (!series) throw new Error('สาขา ' + branch + ' ยังไม่ได้ตั้งค่าพีเรียด กรุณาไปที่หน้า "ตั้งค่า" แล้วใส่พีเรียดและเลขการ์ดเริ่มต้น');
   const used = accountsUsed_();
   let acc = series.next, guard = 0;
   while (used.has(acc) && guard++ < 1000) acc = nextAcc_(acc);
@@ -481,7 +563,7 @@ function mapInfo_(url, ll, near) {
   const named = mapPlaceName_(p.url) || mapPlaceName_(url);
   const g = nearPlace_(pin);
   let spot = named || g.spot;
-  if (!spot) {                                   // ไม่มีสถานที่ตรงหมุด → หาสถานที่ที่มีชื่อใกล้ที่สุดในรัศมี 3 กม.
+  if (!spot && NEAR_OSM_ON) {                    // ไม่มีสถานที่ตรงหมุด → หาสถานที่ที่มีชื่อใกล้ที่สุดในรัศมี 3 กม.
     const o = osmNear_(pin, NEAR_RADIUS_M);
     if (o) spot = o.name + ' ห่าง ' + (o.km < 1 ? Math.max(10, Math.round(o.km * 100) * 10) + ' ม.' : o.km.toFixed(1) + ' กม.');
   }
@@ -491,6 +573,7 @@ function mapInfo_(url, ll, near) {
 }
 
 const NEAR_RADIUS_M = 3000;   // รัศมีหาสถานที่ใกล้เคียงจากหมุด (เมตร)
+const NEAR_OSM_ON = false;    // ปิดไว้ก่อน: รอเปลี่ยนเป็น Google Places (เซิร์ฟเวอร์ OSM ฟรีใช้ไม่ได้)
 const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 
