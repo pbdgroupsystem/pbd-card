@@ -491,7 +491,8 @@ function mapInfo_(url, ll, near) {
 }
 
 const NEAR_RADIUS_M = 3000;   // รัศมีหาสถานที่ใกล้เคียงจากหมุด (เมตร)
-const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 
 /** สถานที่ที่มีชื่อใกล้หมุดที่สุดในรัศมี (OpenStreetMap ฟรี ไม่ต้องใช้คีย์) → { name, km } หรือ null
  *  ให้น้ำหนักจุดสังเกตที่คนรู้จัก (วัด โรงเรียน รพ.สต. ร้านสะดวกซื้อ ปั๊ม ตลาด) มากกว่าชื่อหมู่บ้าน/ร้านทั่วไป */
@@ -505,8 +506,8 @@ function osmNear_(ll, radius) {
   let els = null;
   for (let i = 0; i < OSM_URLS.length && !els; i++) {
     try {
-      const r = UrlFetchApp.fetch(OSM_URLS[i], { method: 'post', payload: { data: q }, muteHttpExceptions: true });
-      if (r.getResponseCode() === 200) els = JSON.parse(r.getContentText()).elements || [];
+      const r = UrlFetchApp.fetch(OSM_URLS[i] + '?data=' + encodeURIComponent(q), { muteHttpExceptions: true });
+      if (r.getResponseCode() === 200 && /^\s*\{/.test(r.getContentText())) els = JSON.parse(r.getContentText()).elements || [];
     } catch (e) {}
   }
   if (!els) return null;                         // เซิร์ฟเวอร์ไม่ตอบ → ไม่แคช จะลองใหม่ครั้งหน้า
@@ -591,10 +592,10 @@ function testOsm(ll) {
             '[~"^(amenity|shop|place|tourism|leisure|historic|healthcare|railway|office)$"~"."];out center tags 400;';
   OSM_URLS.forEach(u => {
     try {
-      const r = UrlFetchApp.fetch(u, { method: 'post', payload: { data: q }, muteHttpExceptions: true });
+      const r = UrlFetchApp.fetch(u + '?data=' + encodeURIComponent(q), { muteHttpExceptions: true });
       const txt = r.getContentText();
       let n = '-'; try { n = (JSON.parse(txt).elements || []).length; } catch (e) {}
-      Logger.log(u + ' → ' + r.getResponseCode() + ' elements=' + n + ' ' + (n === '-' ? txt.slice(0, 300) : ''));
+      Logger.log(u + ' → ' + r.getResponseCode() + ' elements=' + n + ' ' + (n === '-' ? txt.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 400) : ''));
       if (n !== '-') Logger.log(JSON.stringify(osmPick_(JSON.parse(txt).elements, a[0], a[1])));
     } catch (e) { Logger.log(u + ' ERROR ' + e.message); }
   });
