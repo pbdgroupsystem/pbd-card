@@ -612,9 +612,10 @@ function testGoogleNear(ll) {
     const la = a[0] + r / 111 * Math.cos(k * Math.PI / 4), ln = a[1] + r / (111 * Math.cos(a[0] * Math.PI / 180)) * Math.sin(k * Math.PI / 4);
     const res = g.reverseGeocode(la, ln);
     (res.results || []).forEach(x => { if (/establishment|point_of_interest|premise/.test((x.types || []).join())) {
-      const n = x.address_components[0].long_name; if (!seen[n]) { seen[n] = 1; Logger.log('ring ' + r + ' ' + n + ' | ' + x.types.join(',') + ' | ' + km(x.geometry.location.lat, x.geometry.location.lng).toFixed(2) + ' km'); } } });
+      const n = x.formatted_address; if (!seen[n]) { seen[n] = 1; Logger.log('ring ' + r + ' ' + n + ' | ' + x.types.join(',') + ' | ' + km(x.geometry.location.lat, x.geometry.location.lng).toFixed(2) + ' km | ' + JSON.stringify(x.address_components.slice(0, 3).map(c => c.long_name + ':' + c.types[0]))); } } });
   } });
   Logger.log('ring done ' + (Date.now() - t0) + ' ms');
+  return;
   g.setBounds(a[0] - 0.027, a[1] - 0.027, a[0] + 0.027, a[1] + 0.027);
   ['วัด', 'โรงเรียน', 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'เซเว่น อีเลฟเว่น', 'ตลาด', 'ปั๊มน้ำมัน', 'องค์การบริหารส่วนตำบล'].forEach(q => {
     const res = g.geocode(q);
