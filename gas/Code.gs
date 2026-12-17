@@ -553,7 +553,7 @@ function mapPos_(url) {
 }
 
 /** พิกัดหมุด + ข้อความ "สถานที่ใกล้เคียง (จุดสังเกต)" จากลิงก์ Google Maps
- *  จุดสังเกต = ชื่อสถานที่ในลิงก์ (ถ้ามี) หรือสถานที่/ถนนใกล้หมุดจาก Maps service แล้วตามด้วย (ต. อ. จ.) */
+ *  จุดสังเกต = ชื่อสถานที่ในลิงก์ (ถ้ามี) หรือสถานที่ตรงหมุด หรือสถานที่ที่มีชื่อใกล้สุดในรัศมี 3 กม. (Google Places) แล้วตามด้วย (ต. อ. จ.) */
 function mapInfo_(url, ll, near) {
   let p;
   try { p = mapPos_(url); } catch (e) { if (!mapLatLng_(ll)) throw e; p = { ok: true, ll: null, url: mapLink_(url) }; }
@@ -563,8 +563,8 @@ function mapInfo_(url, ll, near) {
   const named = mapPlaceName_(p.url) || mapPlaceName_(url);
   const g = nearPlace_(pin);
   let spot = named || g.spot;
-  if (!spot && NEAR_OSM_ON) {                    // ไม่มีสถานที่ตรงหมุด → หาสถานที่ที่มีชื่อใกล้ที่สุดในรัศมี 3 กม.
-    const o = osmNear_(pin, NEAR_RADIUS_M);
+  if (!spot) {                                   // ไม่มีสถานที่ตรงหมุด → สถานที่ที่มีชื่อใกล้ที่สุดในรัศมี 3 กม. (Google Places)
+    const o = placesNear_(pin, NEAR_RADIUS_M);
     if (o) spot = o.name + ' ห่าง ' + (o.km < 1 ? Math.max(10, Math.round(o.km * 100) * 10) + ' ม.' : o.km.toFixed(1) + ' กม.');
   }
   spot = spot || g.weak;
@@ -572,52 +572,50 @@ function mapInfo_(url, ll, near) {
   return out;
 }
 
-const NEAR_RADIUS_M = 3000;   // รัศมีหาสถานที่ใกล้เคียงจากหมุด (เมตร)
-const NEAR_OSM_ON = false;    // ปิดไว้ก่อน: รอเปลี่ยนเป็น Google Places (เซิร์ฟเวอร์ OSM ฟรีใช้ไม่ได้)
-const OSM_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const NEAR_RADIUS_M = 3000;                 // รัศมีหาสถานที่ใกล้เคียงจากหมุด (เมตร)
+const PLACES_KEY_PROP = 'PLACES_API_KEY';  // Script Properties: คีย์ Google Places API (ไม่เก็บคีย์ไว้ในโค้ด)
 
-/** สถานที่ที่มีชื่อใกล้หมุดที่สุดในรัศมี (OpenStreetMap ฟรี ไม่ต้องใช้คีย์) → { name, km } หรือ null
- *  ให้น้ำหนักจุดสังเกตที่คนรู้จัก (วัด โรงเรียน รพ.สต. ร้านสะดวกซื้อ ปั๊ม ตลาด) มากกว่าชื่อหมู่บ้าน/ร้านทั่วไป */
-function osmNear_(ll, radius) {
+/** สถานที่ที่มีชื่อใกล้หมุดที่สุดในรัศมี (Google Places API · Nearby Search) → { name, km } หรือ null
+ *  ยังไม่ตั้งคีย์ / เรียกไม่สำเร็จ → null (ช่องยังได้ ต.อ.จ. ตามเดิม) · แคช 6 ชม. ต่อหมุด เพื่อประหยัดโควตา */
+function placesNear_(ll, radius) {
+  const key = PropertiesService.getScriptProperties().getProperty(PLACES_KEY_PROP);
+  if (!key) return null;
   const a = String(ll).split(',').map(Number);
-  const cache = CacheService.getScriptCache(), ck = 'osm1:' + a[0].toFixed(4) + ',' + a[1].toFixed(4) + ':' + radius;
+  const cache = CacheService.getScriptCache(), ck = placesCacheKey_(a, radius);
   const hit = cache.get(ck);
-  if (hit) return JSON.parse(hit).name ? JSON.parse(hit) : null;
-  const q = '[out:json][timeout:15];nwr(around:' + radius + ',' + a[0] + ',' + a[1] + ')[name]' +
-            '[~"^(amenity|shop|place|tourism|leisure|historic|healthcare|railway|office)$"~"."];out center tags 400;';
-  let els = null;
-  for (let i = 0; i < OSM_URLS.length && !els; i++) {
-    try {
-      const r = UrlFetchApp.fetch(OSM_URLS[i] + '?data=' + encodeURIComponent(q), { muteHttpExceptions: true });
-      if (r.getResponseCode() === 200 && /^\s*\{/.test(r.getContentText())) els = JSON.parse(r.getContentText()).elements || [];
-    } catch (e) {}
-  }
-  if (!els) return null;                         // เซิร์ฟเวอร์ไม่ตอบ → ไม่แคช จะลองใหม่ครั้งหน้า
-  const best = osmPick_(els, a[0], a[1]);
+  if (hit) { const h = JSON.parse(hit); return h.name ? h : null; }
+  let r;
+  try {
+    r = UrlFetchApp.fetch('https://places.googleapis.com/v1/places:searchNearby', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.displayName,places.location,places.types' },
+      payload: JSON.stringify({ languageCode: 'th', regionCode: 'TH', maxResultCount: 20, rankPreference: 'DISTANCE',
+        locationRestriction: { circle: { center: { latitude: a[0], longitude: a[1] }, radius: radius } } })
+    });
+  } catch (e) { console.warn('places: ' + e.message); return null; }
+  if (r.getResponseCode() !== 200) { console.warn('places ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 300)); return null; }
+  const best = placesPick_(JSON.parse(r.getContentText()).places || [], a[0], a[1]);
   cache.put(ck, JSON.stringify(best || {}), 21600);
   return best;
 }
 
-function osmPick_(els, lat, lng) {
-  const KEY = ['place_of_worship', 'school', 'college', 'university', 'kindergarten', 'hospital', 'clinic', 'doctors',
-    'police', 'townhall', 'marketplace', 'fuel', 'bank', 'post_office', 'community_centre', 'library', 'bus_station'];
-  const SKIP_PLACE = ['city', 'town', 'county', 'state', 'region', 'province', 'district', 'municipality', 'subdistrict', 'island', 'islet', 'farm', 'plot'];
+function placesCacheKey_(a, radius) { return 'plc1:' + a[0].toFixed(4) + ',' + a[1].toFixed(4) + ':' + radius; }
+
+/** เลือกจุดสังเกตจากผล Places: ใกล้ที่สุด แต่ให้น้ำหนักที่คนรู้จัก (วัด โรงเรียน รพ. ร้านสะดวกซื้อ ปั๊ม ตลาด) ก่อนร้านทั่วไป */
+function placesPick_(places, lat, lng) {
+  const KEY = /^(buddhist_temple|place_of_worship|church|mosque|hindu_temple|school|primary_school|secondary_school|preschool|university|hospital|police|city_hall|local_government_office|courthouse|post_office|market|gas_station|convenience_store|supermarket|shopping_mall|department_store|bank|train_station|bus_station|tourist_attraction)$/;
+  const WEAK = /^(atm|parking|lodging|apartment_building|housing_complex|real_estate_agency|corporate_office)$/;
   const rad = x => x * Math.PI / 180;
   let best = null;
-  els.forEach(e => {
-    const t = e.tags || {}, name = String(t['name:th'] || t.name || '').trim();
-    const la = e.lat != null ? e.lat : e.center && e.center.lat, ln = e.lon != null ? e.lon : e.center && e.center.lon;
-    if (!name || la == null || ln == null || /^\d+$/.test(name)) return;
-    if (t.place && SKIP_PLACE.indexOf(t.place) > -1) return;
-    let w = 1.3;                                                   // ร้าน/สถานที่ทั่วไป
-    if (KEY.indexOf(t.amenity) > -1 || /^(convenience|supermarket|mall|department_store)$/.test(t.shop || '') ||
-        t.tourism || t.historic || t.railway === 'station' || t.healthcare) w = 1;
-    else if (t.place) w = 1.6;                                     // หมู่บ้าน
-    else if (t.office) w = 1.8;
-    const d = 6371 * 2 * Math.asin(Math.sqrt(Math.pow(Math.sin(rad(la - lat) / 2), 2) +
-              Math.cos(rad(lat)) * Math.cos(rad(la)) * Math.pow(Math.sin(rad(ln - lng) / 2), 2)));
-    if (!best || d * w < best.score) best = { name: name.slice(0, 60), km: Math.round(d * 100) / 100, score: d * w };
+  places.forEach(p => {
+    const name = String(p.displayName && p.displayName.text || '').replace(/\s+/g, ' ').trim();
+    const t = p.types || [], loc = p.location || {};
+    if (!name || loc.latitude == null || loc.longitude == null || /^\d+$/.test(name) || /^[A-Z0-9]{4,}\+[A-Z0-9]{2,}/i.test(name)) return;
+    if (t.some(x => WEAK.test(x))) return;                        // ตู้ ATM ที่จอดรถ ฯลฯ ไม่ใช่จุดสังเกต
+    const w = t.some(x => KEY.test(x)) ? 0 : 0.3;                    // ร้านทั่วไปต้องใกล้กว่าจุดสังเกตหลักเกิน 300 ม. ถึงจะได้
+    const d = 6371 * 2 * Math.asin(Math.sqrt(Math.pow(Math.sin(rad(loc.latitude - lat) / 2), 2) +
+              Math.cos(rad(lat)) * Math.cos(rad(loc.latitude)) * Math.pow(Math.sin(rad(loc.longitude - lng) / 2), 2)));
+    if (!best || d + w < best.score) best = { name: name.slice(0, 60), km: Math.round(d * 100) / 100, score: d + w };
   });
   if (best) delete best.score;
   return best;
@@ -668,45 +666,16 @@ function nearPlace_(ll) {
   return out;
 }
 
-/** ทดสอบในเอดิเตอร์: ดูว่าเซิร์ฟเวอร์ OpenStreetMap ตอบอะไรรอบหมุด (ไม่ใช้แคช) */
-function testOsm(ll) {
-  const a = String(ll || '9.0412,99.2833').split(',').map(Number);
-  const q = '[out:json][timeout:15];nwr(around:' + NEAR_RADIUS_M + ',' + a[0] + ',' + a[1] + ')[name]' +
-            '[~"^(amenity|shop|place|tourism|leisure|historic|healthcare|railway|office)$"~"."];out center tags 400;';
-  OSM_URLS.forEach(u => {
-    try {
-      const r = UrlFetchApp.fetch(u + '?data=' + encodeURIComponent(q), { muteHttpExceptions: true });
-      const txt = r.getContentText();
-      let n = '-'; try { n = (JSON.parse(txt).elements || []).length; } catch (e) {}
-      Logger.log(u + ' → ' + r.getResponseCode() + ' elements=' + n + ' ' + (n === '-' ? txt.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 400) : ''));
-      if (n !== '-') Logger.log(JSON.stringify(osmPick_(JSON.parse(txt).elements, a[0], a[1])));
-    } catch (e) { Logger.log(u + ' ERROR ' + e.message); }
-  });
-}
-
-/** ทดสอบในเอดิเตอร์: ลองหาสถานที่รอบหมุดด้วย Google (reverse geocode รอบวง และค้นคำ เช่น วัด/โรงเรียน ในกรอบ 3 กม.) */
-function testGoogleNear(ll) {
-  const a = String(ll || '9.0412,99.2833').split(',').map(Number), t0 = Date.now();
-  const g = Maps.newGeocoder().setLanguage('th').setRegion('th');
-  const km = (la, ln) => 6371 * 2 * Math.asin(Math.sqrt(Math.pow(Math.sin((la - a[0]) * Math.PI / 360), 2) +
-    Math.cos(a[0] * Math.PI / 180) * Math.cos(la * Math.PI / 180) * Math.pow(Math.sin((ln - a[1]) * Math.PI / 360), 2)));
-  const seen = {};
-  [0.5, 1.5, 2.5].forEach(r => { for (let k = 0; k < 8; k++) {
-    const la = a[0] + r / 111 * Math.cos(k * Math.PI / 4), ln = a[1] + r / (111 * Math.cos(a[0] * Math.PI / 180)) * Math.sin(k * Math.PI / 4);
-    const res = g.reverseGeocode(la, ln);
-    (res.results || []).forEach(x => { if (/establishment|point_of_interest|premise/.test((x.types || []).join())) {
-      const n = x.formatted_address; if (!seen[n]) { seen[n] = 1; Logger.log('ring ' + r + ' ' + n + ' | ' + x.types.join(',') + ' | ' + km(x.geometry.location.lat, x.geometry.location.lng).toFixed(2) + ' km | ' + JSON.stringify(x.address_components.slice(0, 3).map(c => c.long_name + ':' + c.types[0]))); } } });
-  } });
-  Logger.log('ring done ' + (Date.now() - t0) + ' ms');
-  return;
-  g.setBounds(a[0] - 0.027, a[1] - 0.027, a[0] + 0.027, a[1] + 0.027);
-  ['วัด', 'โรงเรียน', 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'เซเว่น อีเลฟเว่น', 'ตลาด', 'ปั๊มน้ำมัน', 'องค์การบริหารส่วนตำบล'].forEach(q => {
-    const res = g.geocode(q);
-    (res.results || []).slice(0, 3).forEach(x => Logger.log('q ' + q + ' → ' + x.formatted_address + ' | ' + x.types.join(',') + ' | ' +
-      km(x.geometry.location.lat, x.geometry.location.lng).toFixed(2) + ' km'));
-    if (!(res.results || []).length) Logger.log('q ' + q + ' → ' + res.status);
-  });
-  Logger.log('all done ' + (Date.now() - t0) + ' ms');
+/** ทดสอบในเอดิเตอร์: ตั้งคีย์ Google Places แล้วหรือยัง และหมุดนี้ได้สถานที่อะไร (ไม่แสดงตัวคีย์) */
+function testPlaces(ll) {
+  const has = !!PropertiesService.getScriptProperties().getProperty(PLACES_KEY_PROP);
+  Logger.log('คีย์ Google Places: ' + (has ? 'ตั้งแล้ว' : 'ยังไม่ได้ตั้ง (Script Properties: ' + PLACES_KEY_PROP + ')'));
+  if (!has) return null;
+  const pin = ll || '9.0412,99.2833';
+  CacheService.getScriptCache().remove(placesCacheKey_(String(pin).split(',').map(Number), NEAR_RADIUS_M));
+  const r = placesNear_(pin, NEAR_RADIUS_M);
+  Logger.log(JSON.stringify(r));
+  return r;
 }
 
 /** ทดสอบในเอดิเตอร์: วางลิงก์ Google Maps แล้วดูพิกัด + จุดสังเกตที่จะเติม */
