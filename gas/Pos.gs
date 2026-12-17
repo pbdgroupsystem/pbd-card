@@ -46,18 +46,19 @@ function posDate_(d) {
   return s;
 }
 
-/** Bill ID → การ์ดที่ทำแล้ว [{account, unit, model}] (การ์ดที่แก้ไขหลายรอบนับครั้งเดียว) */
+/** Bill ID → การ์ดที่ทำแล้ว [{account, unit, model, product}] (การ์ดที่แก้ไขหลายรอบนับครั้งเดียว) */
 function cardsByBill_() {
   const v = getSheet_().getDataRange().getDisplayValues();
   const h = v[0] || [];
-  const ib = h.indexOf('Bill ID'), ia = h.indexOf('เลขที่บัญชี'), iu = h.indexOf('POS ชิ้น'), im = h.indexOf('รุ่น');
+  const ib = h.indexOf('Bill ID'), ia = h.indexOf('เลขที่บัญชี'), iu = h.indexOf('POS ชิ้น'), im = h.indexOf('รุ่น'), ip = h.indexOf('สินค้า');
   const map = {}, seen = {};
   if (ib < 0) return map;
   for (let i = 1; i < v.length; i++) {
     const b = clean_(v[i][ib]), acc = clean_(v[i][ia]).toUpperCase();
     if (!b || !acc || seen[acc]) continue;
     seen[acc] = 1;
-    (map[b] = map[b] || []).push({ account: acc, unit: iu > -1 ? clean_(v[i][iu]) : '', model: im > -1 ? clean_(v[i][im]) : '' });
+    (map[b] = map[b] || []).push({ account: acc, unit: iu > -1 ? clean_(v[i][iu]) : '', model: im > -1 ? clean_(v[i][im]) : '',
+                                     product: ip > -1 ? clean_(v[i][ip]) : '' });
   }
   return map;
 }
@@ -113,15 +114,27 @@ function unitsOf_(billLines, items, cards, plansById) {
   legacy.forEach(c => {
     const free = units.filter(x => !x.account);
     if (!free.length) return;
-    const byModel = free.filter(x => c.model && c.model.indexOf(clean_(x.l['Item Name'])) === 0)[0];
+    const byModel = free.filter(x => sameItem_(x.l, c.product) || sameItem_(x.l, c.model))[0];
     const u = byModel || free.slice().sort((a, b) => full(b) - full(a))[0];
     u.account = c.account;
   });
   return units;
 }
 
+/**
+ * ข้อความในช่องสินค้า/รุ่นของการ์ดตรงกับรายการในบิลไหม
+ * รองรับทั้งการ์ดเก่า (สินค้า = รหัสรุ่น, รุ่น = ชื่อเต็ม) และการ์ดใหม่ (สินค้า = ชื่อเต็ม, รุ่น = รหัสรุ่น)
+ */
+function sameItem_(l, text) {
+  const t = clean_(text), name = clean_(l['Item Name']);
+  if (!t || !name) return false;
+  if (t.indexOf(name) === 0) return true;
+  const code = modelCode_(name, l['Item ID']);
+  return !!code && code !== name && (t === code || t.indexOf(code + ' ') === 0);
+}
+
 /** ใช้ตอนบันทึกการ์ด (Code.gs, อยู่ใน lock): ตรวจ/เลือกชิ้นของบิล คืน key ของชิ้นนั้น */
-function claimPosUnit_(billId, unitKey, model) {
+function claimPosUnit_(billId, unitKey, model, product) {
   const lines = posTable_(POS.STOCK_SHEET_ID, 'POS_BillLines').filter(l => l['Bill ID'] === billId && !clean_(l['Ref Bill']));
   if (!lines.length) throw new Error('ไม่พบรายการสินค้าของบิล POS ' + billId);
   const items = {};
@@ -137,8 +150,7 @@ function claimPosUnit_(billId, unitKey, model) {
   // แอปเวอร์ชันเก่าไม่ส่งชิ้นมา → เลือกชิ้นที่รุ่นตรงกันและยังว่าง
   const free = units.filter(x => !x.account);
   if (!free.length) throw new Error('บิล POS ' + billId + ' ทำการ์ดครบทุกชิ้นแล้ว (' + units.map(x => x.account).join(', ') + ')');
-  const m = clean_(model);
-  return (free.filter(x => m && m.indexOf(clean_(x.l['Item Name'])) === 0)[0] || free[0]).key;
+  return (free.filter(x => sameItem_(x.l, product) || sameItem_(x.l, model))[0] || free[0]).key;
 }
 
 /* ======================= รายการบิลรอทำการ์ด ======================= */
@@ -244,7 +256,7 @@ function posBill_(allowed, billId) {
 }
 
 /**
- * รุ่นสินค้าจากชื่อในบิล (ใส่ช่อง "สินค้า" ของการ์ด)
+ * รุ่นสินค้าจากชื่อในบิล (ใส่ช่อง "รุ่น" ของการ์ด)
  *   "กล้อง PBD9888LB Alexander Silver 2 เลนส์" → "PBD9888LB"
  *   "ไฟโซลาร์เซลล์ PBD Nova X7" → "PBD Nova X7" · "เครื่องปั่น 9353" → "9353"
  *   ชื่อที่ไม่มีรุ่นเป็นภาษาอังกฤษ/ตัวเลข → ใช้ชื่อเต็ม
@@ -259,7 +271,7 @@ function modelCode_(name, itemId) {
   if (m) return m[0].trim();
   return clean_(name) || clean_(itemId);
 }
-/** ขายเป็นชุด → ต่อท้าย " (ชุด N ตัว)" ให้ช่องสินค้ายังรู้ว่าเป็นชุด */
+/** ขายเป็นชุด → ต่อท้าย " (ชุด N ตัว)" ให้ช่องรุ่นยังรู้ว่าเป็นชุด */
 function setLabel_(name, size) {
   if (size > 1) return ' (ชุด ' + size + ' ตัว)';
   const m = clean_(name).match(/ชุด\s*\d+\s*ตัว/);
@@ -285,8 +297,8 @@ function unitToFields_(l, plans, items) {
     line: l['Line'], itemId: l['Item ID'], itemName: l['Item Name'], qty: 1, plan: l['Plan'], option: l['ตัวเลือก'], type: type,
     full: full, paidToday: paidToday, outstanding: posNum_(l['ค้างชำระ']),
     fields: {
-      product: modelCode_(l['Item Name'], l['Item ID']) + setLabel_(l['Item Name'], so.size),
-      model: clean_(l['Item Name']) + (so.size > 1 && !/ชุด/.test(l['Item Name']) ? ' (ชุด ' + so.size + ' ตัว)' : ''),
+      product: clean_(l['Item Name']) + (so.size > 1 && !/ชุด/.test(l['Item Name']) ? ' (ชุด ' + so.size + ' ตัว)' : ''),
+      model: modelCode_(l['Item Name'], l['Item ID']) + setLabel_(l['Item Name'], so.size),
       point: qty > 1 && pt ? String(Math.round(pt / qty * 100) / 100) : clean_(l['พ้อย']),
       cashPrice: isHp ? (cashPlan ? String(posNum_(cashPlan['ราคารวม'])) : '') : String(full),
       hpPrice: isHp ? String(full) : '',

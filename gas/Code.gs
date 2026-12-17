@@ -310,7 +310,7 @@ function createCard(req, branch) {
 
   // บิล POS: การ์ด 1 ใบต่อสินค้า 1 ชิ้น — ชิ้นเดียวกันทำการ์ดได้ครั้งเดียว (Pos.gs)
   const billId = clean_(req.posBillId);
-  const posUnit = billId ? claimPosUnit_(billId, clean_(req.posUnit), f.model) : '';
+  const posUnit = billId ? claimPosUnit_(billId, clean_(req.posUnit), f.model, f.product) : '';
 
   // จองเลขที่บัญชีถัดไป (อยู่ใน lock แล้ว จึงไม่ซ้ำกัน)
   const series = getActiveSeries_(branch);
