@@ -584,6 +584,22 @@ function nearPlace_(ll) {
   return out;
 }
 
+/** ทดสอบในเอดิเตอร์: ดูว่าเซิร์ฟเวอร์ OpenStreetMap ตอบอะไรรอบหมุด (ไม่ใช้แคช) */
+function testOsm(ll) {
+  const a = String(ll || '9.0412,99.2833').split(',').map(Number);
+  const q = '[out:json][timeout:15];nwr(around:' + NEAR_RADIUS_M + ',' + a[0] + ',' + a[1] + ')[name]' +
+            '[~"^(amenity|shop|place|tourism|leisure|historic|healthcare|railway|office)$"~"."];out center tags 400;';
+  OSM_URLS.forEach(u => {
+    try {
+      const r = UrlFetchApp.fetch(u, { method: 'post', payload: { data: q }, muteHttpExceptions: true });
+      const txt = r.getContentText();
+      let n = '-'; try { n = (JSON.parse(txt).elements || []).length; } catch (e) {}
+      Logger.log(u + ' → ' + r.getResponseCode() + ' elements=' + n + ' ' + (n === '-' ? txt.slice(0, 300) : ''));
+      if (n !== '-') Logger.log(JSON.stringify(osmPick_(JSON.parse(txt).elements, a[0], a[1])));
+    } catch (e) { Logger.log(u + ' ERROR ' + e.message); }
+  });
+}
+
 /** ทดสอบในเอดิเตอร์: วางลิงก์ Google Maps แล้วดูพิกัด + จุดสังเกตที่จะเติม */
 function testMapInfo(url) {
   const r = mapInfo_(url || 'https://www.google.com/maps/place/9.0412,99.2833', null, true);
