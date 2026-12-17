@@ -601,6 +601,30 @@ function testOsm(ll) {
   });
 }
 
+/** ทดสอบในเอดิเตอร์: ลองหาสถานที่รอบหมุดด้วย Google (reverse geocode รอบวง และค้นคำ เช่น วัด/โรงเรียน ในกรอบ 3 กม.) */
+function testGoogleNear(ll) {
+  const a = String(ll || '9.0412,99.2833').split(',').map(Number), t0 = Date.now();
+  const g = Maps.newGeocoder().setLanguage('th').setRegion('th');
+  const km = (la, ln) => 6371 * 2 * Math.asin(Math.sqrt(Math.pow(Math.sin((la - a[0]) * Math.PI / 360), 2) +
+    Math.cos(a[0] * Math.PI / 180) * Math.cos(la * Math.PI / 180) * Math.pow(Math.sin((ln - a[1]) * Math.PI / 360), 2)));
+  const seen = {};
+  [0.5, 1.5, 2.5].forEach(r => { for (let k = 0; k < 8; k++) {
+    const la = a[0] + r / 111 * Math.cos(k * Math.PI / 4), ln = a[1] + r / (111 * Math.cos(a[0] * Math.PI / 180)) * Math.sin(k * Math.PI / 4);
+    const res = g.reverseGeocode(la, ln);
+    (res.results || []).forEach(x => { if (/establishment|point_of_interest|premise/.test((x.types || []).join())) {
+      const n = x.address_components[0].long_name; if (!seen[n]) { seen[n] = 1; Logger.log('ring ' + r + ' ' + n + ' | ' + x.types.join(',') + ' | ' + km(x.geometry.location.lat, x.geometry.location.lng).toFixed(2) + ' km'); } } });
+  } });
+  Logger.log('ring done ' + (Date.now() - t0) + ' ms');
+  g.setBounds(a[0] - 0.027, a[1] - 0.027, a[0] + 0.027, a[1] + 0.027);
+  ['วัด', 'โรงเรียน', 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'เซเว่น อีเลฟเว่น', 'ตลาด', 'ปั๊มน้ำมัน', 'องค์การบริหารส่วนตำบล'].forEach(q => {
+    const res = g.geocode(q);
+    (res.results || []).slice(0, 3).forEach(x => Logger.log('q ' + q + ' → ' + x.formatted_address + ' | ' + x.types.join(',') + ' | ' +
+      km(x.geometry.location.lat, x.geometry.location.lng).toFixed(2) + ' km'));
+    if (!(res.results || []).length) Logger.log('q ' + q + ' → ' + res.status);
+  });
+  Logger.log('all done ' + (Date.now() - t0) + ' ms');
+}
+
 /** ทดสอบในเอดิเตอร์: วางลิงก์ Google Maps แล้วดูพิกัด + จุดสังเกตที่จะเติม */
 function testMapInfo(url) {
   const r = mapInfo_(url || 'https://www.google.com/maps/place/9.0412,99.2833', null, true);
