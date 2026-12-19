@@ -59,6 +59,7 @@
   .btn3{background:var(--ink);color:#fff}
   .sm{padding:5px 10px;font-size:13px}
   .hint{font-size:12px;color:var(--mut);margin-top:4px}
+  .linkbtn{background:none;border:0;padding:0 0 0 6px;color:var(--red);font-size:12px;text-decoration:underline;cursor:pointer}
 
   /* เลขที่บัญชี / พีเรียด */
   .series{display:flex;align-items:center;gap:16px;background:#151515;color:#fff;border-radius:12px;padding:14px 18px;margin-bottom:14px;flex-wrap:wrap}
@@ -192,13 +193,13 @@
       <section>
         <h2>1. ข้อมูลระบบและพนักงาน</h2>
         <div class="grid">
-          <div><label>เลขที่บัญชี</label><input name="account" id="account" readonly placeholder="ระบบรันให้อัตโนมัติ"></div>
+          <div><label>เลขที่บัญชี <button type="button" class="linkbtn" id="accAuto" style="display:none">ใช้เลขอัตโนมัติ</button></label><input name="account" id="account" placeholder="ระบบรันให้อัตโนมัติ" autocapitalize="characters" spellcheck="false"><div class="hint" id="accHint">ระบบรันให้ แก้เองได้</div></div>
           <div><label>พีเรียดที่</label><input name="period" id="period" readonly></div>
           <div><label>ชื่อเซลล์</label><input name="saleName"></div>
           <div><label>ชื่อซุปเปอร์ไวเซอร์</label><input name="supName"></div>
           <div><label>ชื่อผู้จัดการ</label><input name="bmName"></div>
         </div>
-        <div class="hint" id="sNote">เลขที่บัญชีจริงจะถูกจองตอนกดบันทึก (ถ้ามีคนบันทึกพร้อมกัน ระบบจะให้เลขถัดไปโดยไม่ซ้ำ)</div>
+        <div class="hint" id="sNote">เลขที่บัญชีจริงจะถูกจองตอนกดบันทึก (ถ้ามีคนบันทึกพร้อมกัน ระบบจะให้เลขถัดไปโดยไม่ซ้ำ ส่วนเลขที่แก้เอง ถ้าซ้ำจะไม่บันทึก)</div>
       </section>
 
       <section>
@@ -395,13 +396,51 @@ $('#branch').addEventListener('change', () => { LS.set('pbdCardBranch', $('#bran
 const branch = () => $('#branch').value;
 
 /* ================= เลขที่บัญชี / พีเรียด ================= */
+// accManual = พนักงานแก้เลขที่บัญชีเอง → ไม่ทับด้วยเลขอัตโนมัติ และส่งเลขนี้ไปบันทึก (เซิร์ฟเวอร์ไม่ยอมถ้าเลขซ้ำ)
+let accManual = false, accCheckSeq = 0;
 function renderSeries(s, offline){
   SERIES = s;
   renderSeriesNote(s, offline);
-  form.account.value = s ? s.next : '';
+  if (!accManual) form.account.value = s ? s.next : '';
   form.period.value = s ? s.period : '';
+  renderAccHint();
   makeQrCustomer();
 }
+function setAccAuto(){ accManual = false; form.account.value = SERIES ? SERIES.next : ''; renderAccHint(); makeQrCustomer(); saveDraft(); }
+function renderAccHint(msg, bad){
+  $('#accAuto').style.display = accManual ? 'inline' : 'none';
+  const h = $('#accHint');
+  h.style.color = bad ? 'var(--red)' : '';
+  h.innerHTML = msg || (accManual ? 'แก้เลขเอง (เลขอัตโนมัติถัดไป ' + esc(SERIES ? SERIES.next : '-') + ')' : 'ระบบรันให้ แก้เองได้');
+}
+form.account.addEventListener('input', () => {
+  const el = form.account, pos = el.selectionStart;
+  const v = el.value.toUpperCase().replace(/\s+/g, '');
+  if (v !== el.value){ el.value = v; try { el.setSelectionRange(pos, pos); } catch(e){} }
+  accManual = !!v && !(SERIES && v === SERIES.next);
+  renderAccHint();
+  makeQrCustomerSoon();
+});
+form.account.addEventListener('change', checkAccNow);
+async function checkAccNow(){
+  const v = form.account.value.trim();
+  if (!v){ setAccAuto(); return; }
+  if (!accManual) return;
+  if (!/^[A-Z]+\d+$/.test(v)) return renderAccHint('รูปแบบไม่ถูกต้อง: ตัวอักษรตามด้วยตัวเลข เช่น ' + esc(SERIES ? SERIES.next : 'ZH26120001'), true);
+  const pre = SERIES && (SERIES.next.match(/^[A-Z]+/) || [''])[0];
+  const warnPre = pre && v.indexOf(pre) !== 0 ? ' · ⚠️ ขึ้นต้นไม่เหมือนเลขของสาขา (' + esc(pre) + ')' : '';
+  if (!navigator.onLine) return renderAccHint('แก้เลขเอง · ออฟไลน์ ยังตรวจเลขซ้ำไม่ได้' + warnPre);
+  const seq = ++accCheckSeq;
+  renderAccHint('กำลังตรวจว่าเลขซ้ำไหม…');
+  try {
+    const r = await api({action:'checkAcc', branch:branch(), account:v});
+    if (seq !== accCheckSeq || form.account.value.trim() !== v) return;
+    if (!r.ok) return renderAccHint(esc(r.error), true);
+    if (r.used) renderAccHint('⚠️ เลข ' + esc(r.account) + ' ถูกใช้ไปแล้ว กรุณาใช้เลขอื่น หรือกด "ใช้เลขอัตโนมัติ"', true);
+    else renderAccHint('✓ เลข ' + esc(r.account) + ' ยังไม่ถูกใช้' + warnPre);
+  } catch(e){ if (seq === accCheckSeq) renderAccHint('แก้เลขเอง · ตรวจเลขซ้ำไม่ได้ตอนนี้ (จะตรวจอีกครั้งตอนบันทึก)' + warnPre); }
+}
+$('#accAuto').onclick = setAccAuto;
 function renderSeriesNote(s, offline){
   $('#sNote').innerHTML = !s
     ? `⚠️ สาขา ${esc(branch())} ยังไม่ได้ตั้งค่าพีเรียด — ไปที่หน้า <b>ตั้งค่า</b> แล้วใส่พีเรียดและเลขการ์ดเริ่มต้น`
@@ -564,6 +603,7 @@ function qrData(text){
   return c ? c.toDataURL('image/png') : null;
 }
 function makeQrCustomer(){ const v = form.account.value.trim(); setImg('qrCustomer', v ? qrData(v) : null); }
+const makeQrCustomerSoon = debounce(makeQrCustomer, 400);
 function makeQrMap(){ if (manual.qrMap) return; const v = mapLink(form.mapUrl.value); setImg('qrMap', v ? qrData(v) : null); }
 form.mapUrl.addEventListener('input', debounce(makeQrMap, 400));
 
@@ -671,11 +711,12 @@ function getFields(){
   });
   return o;
 }
-function saveDraft(){ const d = getFields(); NO_DRAFT.forEach(k => delete d[k]); LS.set(DRAFT, d); }
+function saveDraft(){ const d = getFields(); NO_DRAFT.forEach(k => delete d[k]); if (accManual) d._account = form.account.value.trim(); LS.set(DRAFT, d); }
 function loadDraft(){
   const d = LS.get(DRAFT, null); if (!d) return;
   Object.keys(d).forEach(k => { const el = form.elements[k]; if (!el || NO_DRAFT.includes(k)) return;
     if (el.type === 'checkbox') el.checked = !!d[k]; else el.value = d[k]; });
+  if (d._account){ accManual = true; form.account.value = d._account; renderAccHint(); makeQrCustomer(); }
 }
 form.addEventListener('input', debounce(saveDraft, 600));
 
@@ -684,7 +725,7 @@ function resetForm(keepStaff){
   form.reset();
   if (keepStaff) Object.keys(keep).forEach(k => { form.elements[k].value = keep[k]; });
   SLOTS.forEach(s => setImg(s.key, null, false));
-  $('#map').style.display = 'none'; $('#mapLL').textContent = ''; $('#lmHint').textContent = ''; autoLm = ''; syncSame(); renderSeries(SERIES);
+  $('#map').style.display = 'none'; $('#mapLL').textContent = ''; $('#lmHint').textContent = ''; autoLm = ''; syncSame(); accManual = false; renderSeries(SERIES);
   POSLINK = null; LS.del('pbdCardPos'); renderPosBanner();
   LS.del(DRAFT); saveDraft();
 }
@@ -696,11 +737,13 @@ form.addEventListener('submit', async e => {
   const fields = getFields();
   if (!fields.name) return alert('กรุณากรอกชื่อลูกค้า');
   if (!SERIES && navigator.onLine) return alert('สาขานี้ยังไม่ได้ตั้งค่าพีเรียด กรุณาไปที่หน้า "ตั้งค่า" ก่อน');
+  if (accManual && !/^[A-Z]+\d+$/.test(fields.account)) return alert('เลขที่บัญชีไม่ถูกต้อง: ตัวอักษรตามด้วยตัวเลข เช่น ' + (SERIES ? SERIES.next : 'ZH26120001') + '\nหรือกด "ใช้เลขอัตโนมัติ"');
   const missing = ['idcard','order','custProduct','house'].filter(k => !images[k]).map(k => SLOTS.find(s => s.key === k).label);
   if (missing.length && !confirm('ยังไม่ได้แนบ:\n' + missing.join('\n') + '\n\nบันทึกต่อหรือไม่?')) return;
 
   const payload = {action:'submit', key:KEY, branch:branch(), fields, images:Object.assign({}, images),
     expectedAccount:fields.account, clientId:newId(), queuedAt:new Date().toISOString(), qstatus:'pending'};
+  if (accManual) payload.customAccount = fields.account;
   const posUnit = POSLINK ? POSLINK.units[POSLINK.sel] : null;
   if (POSLINK){
     payload.posBillId = POSLINK.bill.billId; payload.posCustomerId = POSLINK.bill.customerId;
@@ -709,8 +752,9 @@ form.addEventListener('submit', async e => {
   try { await qAdd(payload); }
   catch(err){ return alert('บันทึกในเครื่องไม่สำเร็จ: ' + err.message + '\nข้อมูลยังอยู่ในฟอร์ม'); }
 
-  // เลขที่บัญชีถัดไป (คาดการณ์) สำหรับการ์ดใบต่อไป — เลขจริงได้จากเซิร์ฟเวอร์
-  if (SERIES){ SERIES = Object.assign({}, SERIES, {next: nextAcc(SERIES.next), count: SERIES.count + 1}); }
+  // เลขที่บัญชีถัดไป (คาดการณ์) สำหรับการ์ดใบต่อไป — เลขจริงได้จากเซิร์ฟเวอร์ (เลขที่แก้เองไม่เลื่อนตัวรัน)
+  if (SERIES){ SERIES = Object.assign({}, SERIES, {next: payload.customAccount ? SERIES.next : nextAcc(SERIES.next), count: SERIES.count + 1}); }
+  accManual = false;
   if (payload.posBillId && posCache){
     posCache.rows = posCache.rows.filter(x => {
       if (x.billId !== payload.posBillId) return true;
@@ -788,7 +832,8 @@ async function flushQ(){
           if (r.series && it.branch === branch()){
             LS.set('pbdCardSeries_' + it.branch, r.series);
             const pending = (await qAll()).filter(i => i.qstatus !== 'error' && i.branch === branch()).length;
-            let s = Object.assign({}, r.series); for (let i = 0; i < pending; i++){ s.next = nextAcc(s.next); s.count++; }
+            const pendAuto = (await qAll()).filter(i => i.qstatus !== 'error' && i.branch === branch() && !i.customAccount).length;
+            let s = Object.assign({}, r.series); for (let i = 0; i < pending; i++){ if (i < pendAuto) s.next = nextAcc(s.next); s.count++; }
             SERIES = s; if (!form.name.value.trim()) renderSeries(s); else renderSeriesNote(s);
           }
           toast(`✅ <b>${esc(r.account)}</b> — ${esc(it.fields.name)}<br><span class="hint">บันทึกแล้ว กำลังสร้าง PDF ในเบื้องหลัง (ดูได้ที่ "การ์ดที่ทำแล้ว")</span>`, 'ok');
@@ -829,6 +874,7 @@ async function qEdit(id){
   resetForm(true);
   Object.keys(it.fields).forEach(k => { const el = form.elements[k]; if (!el || NO_DRAFT.includes(k)) return; if (el.type === 'checkbox') el.checked = !!it.fields[k]; else el.value = it.fields[k]; });
   Object.keys(it.images || {}).forEach(k => { if (k !== 'qrCustomer') setImg(k, it.images[k], k !== 'qrMap'); });
+  if (it.customAccount){ accManual = true; form.account.value = it.customAccount; }
   syncSame(); renderSeries(SERIES); saveDraft();
   await qDel(id); hideBox(); await refreshQ();
   document.querySelector('.tab[data-v="form"]').click();

@@ -6,7 +6,8 @@
  *   series      ดูพีเรียดปัจจุบันและเลขที่บัญชีถัดไปของสาขา
  *   saveSettings หน้าตั้งค่า: บันทึกพีเรียด เดือน ช่วงวันที่ และเลขการ์ดเริ่มต้นของสาขา (แยกแต่ละสาขา)
  *   startPeriod เริ่มพีเรียดใหม่ (แอปเวอร์ชันเก่า)
- *   submit      บันทึกการ์ด: ระบบจองเลขที่บัญชีถัดไปให้อัตโนมัติ → สร้างโฟลเดอร์/รูป/Slides/PDF → ลงชีต
+ *   checkAcc    ตรวจว่าเลขที่บัญชีที่แก้เองถูกใช้ไปแล้วหรือยัง
+ *   submit      บันทึกการ์ด: ระบบจองเลขที่บัญชีถัดไปให้อัตโนมัติ (หรือใช้เลขที่แก้เอง customAccount ถ้าไม่ซ้ำ) → สร้างโฟลเดอร์/รูป/Slides/PDF → ลงชีต
  *   list        รายการการ์ดที่ทำแล้ว
  *   zip / pdf   ดาวน์โหลดโฟลเดอร์ลูกค้า (.zip) หรือไฟล์ PDF
  *
@@ -102,6 +103,7 @@ function api(req) {
 
     const branch = branchOf_(req, allowed);
     if (action === 'series') return { ok: true, series: publicSeries_(getActiveSeries_(branch)) };
+    if (action === 'checkAcc') return checkAcc_(req.account);
 
     const lock = LockService.getScriptLock();
     lock.waitLock(90000);
@@ -156,6 +158,18 @@ function nextAcc_(acc) {
   const p = parseAcc_(acc);
   const n = String(Number(p.digits) + 1);
   return p.prefix + (n.length < p.digits.length ? ('0'.repeat(p.digits.length - n.length) + n) : n);
+}
+
+/** เลขที่บัญชีที่พนักงานแก้เอง → ตัวพิมพ์ใหญ่ ไม่มีช่องว่าง (ตัวอักษรตามด้วยตัวเลข) */
+function customAcc_(v) {
+  const p = parseAcc_(v);
+  return p.prefix + p.digits;
+}
+
+/** แอปถามก่อนบันทึกว่าเลขที่แก้เองถูกใช้ไปแล้วหรือยัง */
+function checkAcc_(v) {
+  const acc = customAcc_(v);
+  return { ok: true, account: acc, used: accountsUsed_().has(acc) };
 }
 
 function getSeriesSheet_() {
@@ -312,12 +326,18 @@ function createCard(req, branch) {
   const billId = clean_(req.posBillId);
   const posUnit = billId ? claimPosUnit_(billId, clean_(req.posUnit), f.model, f.product) : '';
 
-  // จองเลขที่บัญชีถัดไป (อยู่ใน lock แล้ว จึงไม่ซ้ำกัน)
+  // จองเลขที่บัญชี (อยู่ใน lock แล้ว จึงไม่ซ้ำกัน)
+  //   พนักงานแก้เลขเองในฟอร์ม (customAccount) → ใช้เลขนั้น ถ้าซ้ำกับการ์ดที่มีอยู่จะไม่บันทึก
+  //   ไม่ได้แก้ → เลขถัดไปของสาขา (ข้ามเลขที่ถูกใช้แล้ว)
   const series = getActiveSeries_(branch);
   if (!series) throw new Error('สาขา ' + branch + ' ยังไม่ได้ตั้งค่าพีเรียด กรุณาไปที่หน้า "ตั้งค่า" แล้วใส่พีเรียดและเลขการ์ดเริ่มต้น');
   const used = accountsUsed_();
+  const custom = req.customAccount ? customAcc_(req.customAccount) : '';
+  if (custom && used.has(custom)) throw new Error('เลขที่บัญชี ' + custom + ' ถูกใช้ไปแล้ว กรุณาใช้เลขอื่น');
   let acc = series.next, guard = 0;
   while (used.has(acc) && guard++ < 1000) acc = nextAcc_(acc);
+  const isCustom = !!custom && custom !== acc;
+  if (custom) acc = custom;
   f.account = acc;
   f.period = series.period;
 
@@ -335,8 +355,10 @@ function createCard(req, branch) {
     fileIds[s.key] = folder.createFile(dataUrlToBlob_(imgs[s.key], s.no + '_' + s.label + '_' + custName)).getId();
   });
 
-  // อัปเดตพีเรียด
-  getSeriesSheet_().getRange(series.row, 4, 1, 3).setValues([[acc, nextAcc_(acc), series.count + 1]]);
+  // อัปเดตพีเรียด — เลขที่แก้เอง ไม่เลื่อนตัวรันของสาขา (เลขอัตโนมัติจะข้ามเลขที่ถูกใช้ไปแล้วเอง)
+  const sr = getSeriesSheet_().getRange(series.row, 4, 1, 3);
+  if (isCustom) sr.setValues([[acc, series.next, series.count + 1]]);
+  else sr.setValues([[acc, nextAcc_(acc), series.count + 1]]);
 
   // ลงชีต Cards (ยังไม่มีลิงก์ PDF)
   const res = { folderUrl: folder.getUrl(), pdfUrl: '', slidesUrl: '', status: CARD_PENDING, error: '' };
